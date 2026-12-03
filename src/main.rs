@@ -281,7 +281,25 @@ fn main() -> ExitCode {
                             }
                         }
                     } else {
-                        println!("generated palette for {}", wallpaper);
+                        let swatches = std::io::IsTerminal::is_terminal(&std::io::stdout());
+                        println!("palette for {wallpaper}");
+                        for (slot, color) in palette.colors.iter().enumerate() {
+                            let channel = |at: usize| {
+                                u8::from_str_radix(color.get(at..at + 2).unwrap_or("00"), 16)
+                                    .unwrap_or(0)
+                            };
+                            let swatch = if swatches {
+                                format!(
+                                    "\x1b[48;2;{};{};{}m      \x1b[0m ",
+                                    channel(1),
+                                    channel(3),
+                                    channel(5)
+                                )
+                            } else {
+                                String::new()
+                            };
+                            println!("  {swatch}base{slot:02X}  {color}");
+                        }
                     }
                     ExitCode::SUCCESS
                 }
