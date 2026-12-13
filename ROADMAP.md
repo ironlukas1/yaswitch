@@ -1,6 +1,6 @@
 # yaswitch Execution Roadmap
 
-Last updated: 2026-04-08
+Last updated: 2026-08-02
 Owner: @ironlukas1
 
 ## Planning model
@@ -12,24 +12,37 @@ Owner: @ironlukas1
   - **Tier 3** = optional / stretch
 - **Task** = concrete, testable unit of work
 
-## Fixed product decisions (from Q&A)
+## Fixed product decisions
+
+Scope narrowed on 2026-08-02: yaswitch targets **Sway on CachyOS** and a fixed
+app set, rather than a general Wayland theming tool.
 
 1. Primary persona: power user (you), with beginner-friendly path later.
-2. Platform: Wayland-only for now.
+2. Platform: **Sway / swayfx only**, on Arch-family Linux. Other compositors are
+   out of scope, not deferred.
 3. Priority order: **Speed → Safety/Stability → Compatibility/Flexibility**.
-4. v1.0 compositor minimum: **Sway** (others can land earlier if reliable).
-5. Theme cycle is crucial, including shortcut flow.
-6. JSON output should exist for debugging.
-7. GUI-first future is desired (Qt6 / skwd-shell-style direction), not MVP.
-8. Custom config/state directories are out of scope for now (default paths only).
-9. Compatibility tiers are explicitly supported (Tier-1/Tier-2/Tier-3).
-10. Planner owns global validation; adapters own target-specific validation.
-11. Partial themes are valid (apply only listed targets).
-12. Replayable dry-run traces are in scope.
-13. Machine-readable error taxonomy docs are not required now.
-14. Environment fingerprinting in debug mode is in scope.
-15. New features must pass safety criteria first; speed optimization follows.
-16. Canonical value proposition: **"yaswitch makes Wayland theming fast, safe, and scriptable without sacrificing control."**
+4. Supported apps are a **compiled-in registry**: kitty, waybar, rofi, sway,
+   btop, gtk-3, gtk-4. Adding an app is a code change, not a config change.
+5. A theme is **palette + wallpaper only**. Themes never name targets; every
+   theme applies to every detected app.
+6. yaswitch **owns whole files**. `bootstrap` edits each app's own config once,
+   inside a marker block; applies only rewrite `yaswitch.*` payload files.
+7. Apps that are not installed are **safe-skipped**, never errors.
+8. Theme cycle is crucial, including shortcut flow.
+9. JSON output should exist for debugging.
+10. GUI-first future is desired (Qt6 / skwd-shell-style direction), not MVP.
+11. **`--root <dir>` rebases every path onto a sandbox home** — this is the
+    supported way to test changes without risking real configs. (Supersedes the
+    earlier decision to allow default paths only.)
+12. Planner owns global validation and app detection; the registry owns
+    per-app paths, templates and reload behaviour.
+13. Replayable dry-run traces are in scope; `--dry-run --diff` shows the exact
+    change set.
+14. Machine-readable error taxonomy docs are not required now.
+15. Environment fingerprinting in debug mode is in scope.
+16. New features must pass safety criteria first; speed optimization follows.
+17. Canonical value proposition: **"one palette, applied to every app on the
+    desktop, safely and in one keystroke."**
 
 ## Wave 1 — Core reliability and fast apply/cycle (current focus)
 
@@ -41,7 +54,7 @@ Owner: @ironlukas1
   - **Acceptance**: no config-loss regression in tests; deterministic rollback result codes.
 
 - [ ] **W1-T1-02: Cycle performance baseline**
-  - Benchmark cycle on Sway + baseline app set (kitty/waybar/neovim/vscode/gtk).
+  - Benchmark cycle on Sway + the registry app set (kitty/waybar/rofi/sway/btop/gtk).
   - Set concrete budget (target under 350ms dry-run, under 900ms apply on baseline machine).
   - Profile and optimize hottest code paths (planner/template/adapter dispatch).
   - **Acceptance**: benchmark report committed; thresholds enforced in CI/nightly.
@@ -62,9 +75,11 @@ Owner: @ironlukas1
   - Human-readable default output; pretty JSON with stable keys in `--json` mode.
   - Add single `-v` verbosity flag for deeper diagnostics.
 
-- [ ] **W1-T2-02: App adapter reliability pass (phase 1 list)**
-  - Stabilize kitty, waybar, rofi, neovim, vscode (+ insiders), gtk.
-  - Mark each adapter with support level and verification status.
+- [ ] **W1-T2-02: Registry app reliability pass**
+  - Verify each registry app renders and reloads correctly in the nested-sway sandbox.
+  - GTK is the known-weak entry: an `@import` appended to a full third-party
+    `gtk.css` can be overridden or never reached. Decide whether to keep it
+    best-effort or generate a real GTK theme.
 
 - [ ] **W1-T2-03: Debug evidence pack (chosen)**
   - `--debug` mode writes structured bundle: command args, env fingerprint, plan, apply report, adapter outcomes, rollback trace.
@@ -80,20 +95,20 @@ Owner: @ironlukas1
 ## Wave 2 — Adapter scale-out and compatibility expansion
 
 ### Tier 1 (must ship)
-- [ ] **W2-T1-01: Compositor expansion by ranked priority**
-  - Hyprland → Niri → KWin → COSMIC → DWL → MangoWM.
-  - Keep safe-skip where reload unsupported.
-  - **Acceptance**: compatibility matrix + tests per compositor.
+- [ ] **W2-T1-01: Registry app expansion**
+  - Candidates in rough order: fish, nvim, mpv, fastfetch, spicetify, VSCode.
+  - Each needs a template, a bootstrap hook, and a reload story before landing.
+  - **Acceptance**: sandbox verification per app; docs table updated.
 
-- [ ] **W2-T1-02: Adapter conformance suite**
-  - Introduce adapter developer-only verification harness.
+- [ ] **W2-T1-02: Registry conformance suite**
+  - Introduce a developer-only verification harness per registry app.
   - CI route for adapter authors; users are not required to run full conformance locally.
-  - **Acceptance**: each adapter exposes pass/fail conformance report; CI blocks merges when required adapter checks fail.
+  - **Acceptance**: each app exposes a pass/fail conformance report; CI blocks merges when required checks fail.
 
 - [ ] **W2-T1-03: Auto-detection robustness pass**
-  - Improve compositor/app detection for speed and correctness.
+  - Improve app detection beyond "config directory exists".
   - Hard-fail only for critical unsupported states; soft-skip recoverable app-level reload failures.
-  - **Acceptance**: detection matrix tests added for supported compositors/apps with explicit hard-fail vs soft-skip assertions.
+  - **Acceptance**: detection tests per app with explicit hard-fail vs soft-skip assertions.
 
 ### Tier 2 (should ship)
 - [ ] **W2-T2-01: Distribution packaging start** (AUR first, GitHub release artifacts next)
@@ -113,7 +128,7 @@ Owner: @ironlukas1
   - **Acceptance**: approved RFC document with architecture diagram, IPC boundary, and parity requirements for `apply`/`cycle`.
 
 - [ ] **W3-T1-02: Plugin model execution**
-  - Built-ins for main adapters, plugin lane for niche targets.
+  - Compiled-in registry for main apps, plugin lane for niche targets.
   - **Acceptance**: plugin interface spec finalized and at least one proof-of-concept niche adapter loads via plugin path.
 
 ### Tier 2 (should ship)
@@ -127,11 +142,11 @@ Owner: @ironlukas1
 
 ## Chosen defaults for unresolved “you choose” answers
 
-1. **Transactional scope**: planner + adapter write operations are transactional; process-external runtime app state is best-effort.
-2. **Sandbox strictness**: allow only resolved config/state/theme roots; reject path traversal and unknown write roots.
-3. **Schema strictness**: unknown top-level keys warn in alpha, fail in beta+.
+1. **Transactional scope**: planner + registry write operations are transactional; process-external runtime app state is best-effort.
+2. **Sandbox strictness**: allow only yaswitch roots plus registry app config directories; reject path traversal and unknown write roots.
+3. **Schema strictness**: unknown top-level keys fail, with a migration hint for the removed `targets` block.
 4. **Cache policy**: content-hash cache for palette/wallpaper operations with explicit invalidation command.
-5. **Critical failure policy**: hard-fail on compositor-level critical unsupported state, soft-skip on isolated app reload failures.
+5. **Critical failure policy**: hard-fail on write/rollback errors, soft-skip on isolated app reload failures.
 6. **CI merge gates**: required on PR = `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace --all-features`.
 7. **CI runtime budget**: target <= 12 minutes for required PR checks; heavier matrix/perf runs go nightly.
 8. **Release risk policy**:

@@ -43,16 +43,18 @@ Primary risk: apply-path breakage under partial adapter failure.
 
 ## Major decisions captured
 
-1. Wayland-only scope for now.
-2. Sway is mandatory for v1.0 baseline.
-3. Cycle command and shortcut flow are core, not optional.
-4. Human-readable default output remains primary UX mode.
-5. JSON output stays for debugging and automation.
-6. GUI track is intentionally deferred beyond MVP.
-7. Validation split is fixed: planner=global checks, adapters=target checks.
-8. Partial themes are valid and should apply only listed targets.
-9. Debug mode should include anonymized environment fingerprinting.
-10. Safety gates are mandatory before speed work for new features.
+1. Sway/swayfx on CachyOS is the whole supported scope (narrowed 2026-08-02).
+2. Supported apps live in a compiled-in registry, not in each theme.
+3. A theme is palette + wallpaper; `targets` was removed from the schema.
+4. Cycle command and shortcut flow are core, not optional.
+5. Human-readable default output remains primary UX mode.
+6. JSON output stays for debugging and automation.
+7. GUI track is intentionally deferred beyond MVP.
+8. Validation split is fixed: planner=global checks + detection, registry=per-app paths.
+9. Apps that are not installed are safe-skipped, never errors.
+10. `--root <dir>` sandboxing is the supported way to test changes safely.
+11. Debug mode should include anonymized environment fingerprinting.
+12. Safety gates are mandatory before speed work for new features.
 
 ## Update protocol
 

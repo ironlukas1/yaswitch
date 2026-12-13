@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::core::result::{ReasonCode, YaswitchError};
 
@@ -64,31 +64,7 @@ impl Transaction {
         })?;
 
         let lock_path = lock_root.join("apply.lock");
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lock_path)
-        {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                return Err(YaswitchError::new(
-                    ReasonCode::TransactionLockBusy,
-                    format!(
-                        "another apply transaction is in progress (lock: {})",
-                        lock_path.display()
-                    ),
-                ));
-            }
-            Err(error) => {
-                return Err(YaswitchError::new(
-                    ReasonCode::TransactionIoFailed,
-                    format!(
-                        "failed to create transaction lock {}: {error}",
-                        lock_path.display()
-                    ),
-                ));
-            }
-        }
+        acquire_lock(&lock_path)?;
 
         let journal = TransactionJournal {
             id,
@@ -309,6 +285,51 @@ pub fn rollback_from_journal(journal: &TransactionJournal) -> Result<(), Yaswitc
     }
 
     Ok(())
+}
+
+/// How long to wait for a concurrent apply to finish before giving up.
+///
+/// yaswitch is driven from a keybinding, so tapping the cycle key faster than
+/// an apply completes is normal use. Failing the second press outright would
+/// silently drop it; waiting briefly serialises the presses instead. The window
+/// is short enough that a stale lock still surfaces quickly.
+const LOCK_WAIT: Duration = Duration::from_millis(1500);
+const LOCK_POLL: Duration = Duration::from_millis(20);
+
+fn acquire_lock(lock_path: &Path) -> Result<(), YaswitchError> {
+    let deadline = SystemTime::now() + LOCK_WAIT;
+
+    loop {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(lock_path)
+        {
+            Ok(_) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if SystemTime::now() >= deadline {
+                    return Err(YaswitchError::new(
+                        ReasonCode::TransactionLockBusy,
+                        format!(
+                            "another apply transaction is still in progress after {}ms (lock: {})",
+                            LOCK_WAIT.as_millis(),
+                            lock_path.display()
+                        ),
+                    ));
+                }
+                std::thread::sleep(LOCK_POLL);
+            }
+            Err(error) => {
+                return Err(YaswitchError::new(
+                    ReasonCode::TransactionIoFailed,
+                    format!(
+                        "failed to create transaction lock {}: {error}",
+                        lock_path.display()
+                    ),
+                ));
+            }
+        }
+    }
 }
 
 fn persist_journal(path: &Path, journal: &TransactionJournal) -> Result<(), YaswitchError> {

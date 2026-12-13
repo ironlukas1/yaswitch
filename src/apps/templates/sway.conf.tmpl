@@ -1,0 +1,32 @@
+# Managed by yaswitch. Regenerated on every apply; edits here are lost.
+
+set $ya_base00 {{base00}}
+set $ya_base01 {{base01}}
+set $ya_base02 {{base02}}
+set $ya_base03 {{base03}}
+set $ya_base04 {{base04}}
+set $ya_base05 {{base05}}
+set $ya_base06 {{base06}}
+set $ya_base07 {{base07}}
+set $ya_base08 {{base08}}
+set $ya_base09 {{base09}}
+set $ya_base0A {{base0A}}
+set $ya_base0B {{base0B}}
+set $ya_base0C {{base0C}}
+set $ya_base0D {{base0D}}
+set $ya_base0E {{base0E}}
+set $ya_base0F {{base0F}}
+
+# These lines are replayed over the sway IPC socket on apply, so they must use
+# literal colours: sway would resolve a `$ya_*` variable from its currently
+# loaded config, which still holds the previous theme's values.
+#
+# class                 border     background text       indicator  child_border
+client.focused          {{base0D}} {{base00}} {{base05}} {{base0D}} {{base0D}}
+client.focused_inactive {{base01}} {{base00}} {{base04}} {{base01}} {{base01}}
+client.unfocused        {{base01}} {{base00}} {{base04}} {{base01}} {{base01}}
+client.urgent           {{base08}} {{base00}} {{base05}} {{base08}} {{base08}}
+client.placeholder      {{base01}} {{base00}} {{base04}} {{base01}} {{base01}}
+client.background       {{base00}}
+
+output * bg {{wallpaper_path}} {{wallpaper_mode}}

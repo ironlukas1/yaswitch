@@ -1,366 +1,414 @@
 #![deny(unsafe_code)]
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use yaswitch::adapters::contract::{AdapterCapabilities, AdapterOutcome, ThemeAdapter};
-use yaswitch::core::compositor::resolve_compositor;
+use yaswitch::apps::registry;
 use yaswitch::core::cycle::{
     install_cycle_shortcut, list_theme_dirs, next_theme_from_state, write_cycle_state,
 };
-use yaswitch::core::paths::resolve_runtime_paths;
-use yaswitch::core::planner::{build_preflight_plan, PlannerOptions};
+use yaswitch::core::executor::{
+    PendingWrite, commit_writes, execute_plan, plan_bootstrap_writes, plan_writes,
+};
+use yaswitch::core::paths::{RuntimePaths, resolve_runtime_paths_with_root};
+use yaswitch::core::planner::{PlannerOptions, build_preflight_plan};
 use yaswitch::core::report::report_to_json;
-use yaswitch::core::result::ReasonCode;
+use yaswitch::core::result::{ReasonCode, YaswitchError};
 use yaswitch::palette::generator::generate_palette_from_wallpaper;
 
+const USAGE: &str = "\
+yaswitch - Sway theme switcher
+
+usage:
+  yaswitch apply --theme <path> [options]   render the palette into every detected app
+  yaswitch cycle [options]                  apply the next theme in ~/.config/yaswitch/themes
+  yaswitch bootstrap [options]              wire each app's config up to yaswitch (run once)
+  yaswitch doctor [--json] [--root <dir>]   show resolved paths and per-app status
+  yaswitch validate-theme <path>            check a theme against the schema
+  yaswitch install-shortcut [--root <dir>]  write the sway cycle keybinding include
+  yaswitch palette --wallpaper <path>       derive a palette from an image
+
+options:
+  --root <dir>    treat <dir> as $HOME; writes stay inside the sandbox
+  --only <app>    limit to one app id
+  --dry-run       resolve everything, write nothing
+  --diff          print a unified diff of every file that would change
+  --no-reload     skip the reload step
+  --json          machine-readable report
+";
+
 fn main() -> ExitCode {
-    let mut args = std::env::args();
-    let _ = args.next();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let command = args.first().map(String::as_str);
+    let rest = args.get(1..).unwrap_or_default();
 
-    match args.next().as_deref() {
-        Some("doctor") => {
-            if matches!(args.next().as_deref(), Some("--json")) {
-                match yaswitch::core::paths::resolve_runtime_paths() {
-                    Ok(runtime_paths) => match serde_json::to_string_pretty(&runtime_paths) {
-                        Ok(json) => {
-                            println!("{json}");
-                            ExitCode::SUCCESS
-                        }
-                        Err(error) => {
-                            eprintln!("{}: {error}", ReasonCode::DoctorOutputFailed.as_str());
-                            ExitCode::from(1)
-                        }
-                    },
-                    Err(error) => {
-                        eprintln!("{error}");
-                        ExitCode::from(1)
-                    }
-                }
-            } else {
-                eprintln!(
-                    "{}: expected 'doctor --json'",
-                    ReasonCode::DoctorUsageInvalid.as_str()
-                );
-                ExitCode::from(1)
-            }
+    let result = match command {
+        Some("apply") => cmd_apply(rest),
+        Some("cycle") => cmd_cycle(rest),
+        Some("bootstrap") => cmd_bootstrap(rest),
+        Some("doctor") => cmd_doctor(rest),
+        Some("validate-theme") => cmd_validate_theme(rest),
+        Some("install-shortcut") => cmd_install_shortcut(rest),
+        Some("palette") => cmd_palette(rest),
+        Some("--help" | "-h" | "help") | None => {
+            print!("{USAGE}");
+            return ExitCode::SUCCESS;
         }
-        Some("validate-theme") => match args.next() {
-            Some(theme_dir) => {
-                match yaswitch::core::theme_spec::load_theme_spec_from_dir(&theme_dir) {
-                    Ok(_) => {
-                        println!("valid");
-                        ExitCode::SUCCESS
-                    }
-                    Err(error) => {
-                        eprintln!("{}", error);
-                        ExitCode::from(1)
-                    }
-                }
-            }
-            None => {
-                eprintln!("THEME_SCHEMA_INVALID: missing theme directory argument");
-                ExitCode::from(1)
-            }
-        },
-        Some("apply") => {
-            let mut theme_dir: Option<String> = None;
-            let mut compositor: Option<String> = None;
-            let mut target: Option<String> = None;
-            let mut dry_run = false;
-            let mut json_output = false;
-
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "--theme" => {
-                        theme_dir = args.next();
-                    }
-                    "--compositor" => {
-                        compositor = args.next();
-                    }
-                    "--target" => {
-                        target = args.next();
-                    }
-                    "--dry-run" => {
-                        dry_run = true;
-                    }
-                    "--json" => {
-                        json_output = true;
-                    }
-                    _ => {}
-                }
-            }
-
-            let theme_dir = match theme_dir {
-                Some(path) => path,
-                None => {
-                    eprintln!(
-                        "{}: missing --theme <path>",
-                        ReasonCode::PlannerInvalidTarget.as_str()
-                    );
-                    return ExitCode::from(1);
-                }
-            };
-
-            let compositor = resolve_compositor(compositor.as_deref());
-
-            let options = PlannerOptions {
-                theme_dir,
-                compositor: Some(compositor),
-                target_filter: target,
-                dry_run,
-            };
-
-            let report = match apply_with_cli_adapter(&options) {
-                Ok(report) => report,
-                Err(error) => {
-                    eprintln!("{error}");
-                    return ExitCode::from(1);
-                }
-            };
-
-            if json_output {
-                match report_to_json(&report) {
-                    Ok(json) => println!("{json}"),
-                    Err(error) => {
-                        eprintln!("{error}");
-                        return ExitCode::from(1);
-                    }
-                }
-            } else {
-                println!("{}", report.status);
-            }
-
-            ExitCode::SUCCESS
+        Some(unknown) => {
+            eprintln!("unknown command '{unknown}'\n");
+            print!("{USAGE}");
+            return ExitCode::from(2);
         }
-        Some("cycle") => {
-            let mut compositor: Option<String> = None;
-            let mut dry_run = false;
-            let mut json_output = false;
+    };
 
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "--compositor" => compositor = args.next(),
-                    "--dry-run" => dry_run = true,
-                    "--json" => json_output = true,
-                    _ => {}
-                }
-            }
-
-            let compositor = resolve_compositor(compositor.as_deref());
-            let runtime_paths = match resolve_runtime_paths() {
-                Ok(paths) => paths,
-                Err(error) => {
-                    eprintln!("{error}");
-                    return ExitCode::from(1);
-                }
-            };
-
-            let themes_root = runtime_paths.config_dir.join("themes");
-            let themes = match list_theme_dirs(&themes_root) {
-                Ok(themes) if !themes.is_empty() => themes,
-                Ok(_) => {
-                    eprintln!(
-                        "{}: no valid themes under {}",
-                        ReasonCode::ThemeCycleNoThemes.as_str(),
-                        themes_root.display()
-                    );
-                    return ExitCode::from(1);
-                }
-                Err(error) => {
-                    eprintln!("{error}");
-                    return ExitCode::from(1);
-                }
-            };
-
-            let state_file = runtime_paths.state_dir.join("cycle_state.json");
-            let next_theme = match next_theme_from_state(&state_file, &themes) {
-                Ok(path) => path,
-                Err(error) => {
-                    eprintln!("{error}");
-                    return ExitCode::from(1);
-                }
-            };
-
-            let options = PlannerOptions {
-                theme_dir: next_theme.to_string_lossy().to_string(),
-                compositor: Some(compositor),
-                target_filter: None,
-                dry_run,
-            };
-
-            let report = match apply_with_cli_adapter(&options) {
-                Ok(report) => report,
-                Err(error) => {
-                    eprintln!("{error}");
-                    return ExitCode::from(1);
-                }
-            };
-
-            if let Err(error) = write_cycle_state(&state_file, &next_theme) {
-                eprintln!("{error}");
-                return ExitCode::from(1);
-            }
-
-            if json_output {
-                match report_to_json(&report) {
-                    Ok(json) => println!("{json}"),
-                    Err(error) => {
-                        eprintln!("{error}");
-                        return ExitCode::from(1);
-                    }
-                }
-            } else {
-                println!("cycled to {}", next_theme.display());
-            }
-
-            ExitCode::SUCCESS
-        }
-        Some("install-shortcut") => {
-            let mut compositor: Option<String> = None;
-
-            while let Some(arg) = args.next() {
-                if arg == "--compositor" {
-                    compositor = args.next();
-                }
-            }
-
-            let compositor = resolve_compositor(compositor.as_deref());
-            let runtime_paths = match resolve_runtime_paths() {
-                Ok(paths) => paths,
-                Err(error) => {
-                    eprintln!("{error}");
-                    return ExitCode::from(1);
-                }
-            };
-
-            match install_cycle_shortcut(&compositor, &runtime_paths.config_dir) {
-                Ok(path) => {
-                    println!("installed shortcut config: {}", path.display());
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    eprintln!("{error}");
-                    ExitCode::from(1)
-                }
-            }
-        }
-        Some("palette") => {
-            let mut wallpaper: Option<String> = None;
-            let mut json_output = false;
-
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "--wallpaper" => wallpaper = args.next(),
-                    "--json" => json_output = true,
-                    _ => {}
-                }
-            }
-
-            let wallpaper = match wallpaper {
-                Some(path) => path,
-                None => {
-                    eprintln!(
-                        "{}: missing --wallpaper <path>",
-                        ReasonCode::WallpaperPathMissing.as_str()
-                    );
-                    return ExitCode::from(1);
-                }
-            };
-
-            match generate_palette_from_wallpaper(std::path::Path::new(&wallpaper)) {
-                Ok(palette) => {
-                    if json_output {
-                        match serde_json::to_string_pretty(&palette) {
-                            Ok(json) => println!("{json}"),
-                            Err(error) => {
-                                eprintln!(
-                                    "{}: {error}",
-                                    ReasonCode::ReportSerializationFailed.as_str()
-                                );
-                                return ExitCode::from(1);
-                            }
-                        }
-                    } else {
-                        println!("generated palette for {}", wallpaper);
-                    }
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    eprintln!("{error}");
-                    ExitCode::from(1)
-                }
-            }
-        }
-        _ => {
-            eprintln!(
-                "usage:\n  yaswitch doctor --json\n  yaswitch validate-theme <path>\n  yaswitch apply --theme <path> [--compositor <name>] [--target <id>] [--dry-run] [--json]\n  yaswitch cycle [--compositor <name>] [--dry-run] [--json]\n  yaswitch install-shortcut [--compositor sway]\n  yaswitch palette --wallpaper <path> [--json]"
-            );
-            ExitCode::SUCCESS
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(1)
         }
     }
 }
 
-fn apply_with_cli_adapter(
-    options: &PlannerOptions,
-) -> Result<yaswitch::core::report::ApplyReport, yaswitch::core::result::YaswitchError> {
-    let plan = build_preflight_plan(options)?;
-
-    let state_root = std::env::temp_dir().join("yaswitch-runtime-state");
-    let adapter = CliAdapter::from_compositor(options.compositor.as_deref());
-    let runtime_paths = resolve_runtime_paths()?;
-    let mut allowed_roots = runtime_paths.allowed_roots();
-    allowed_roots.push(std::path::PathBuf::from(&options.theme_dir));
-
-    yaswitch::core::executor::execute_plan(&plan, options, &adapter, &state_root, &allowed_roots)
+#[derive(Default)]
+struct Flags {
+    theme: Option<String>,
+    root: Option<PathBuf>,
+    only: Option<String>,
+    wallpaper: Option<String>,
+    dry_run: bool,
+    diff: bool,
+    no_reload: bool,
+    json: bool,
+    positional: Vec<String>,
 }
 
-struct CliAdapter {
-    compositor: String,
-}
+fn parse_flags(args: &[String]) -> Result<Flags, YaswitchError> {
+    let mut flags = Flags::default();
+    let mut iter = args.iter();
 
-impl CliAdapter {
-    fn from_compositor(compositor: Option<&str>) -> Self {
-        Self {
-            compositor: compositor.unwrap_or("sway").to_ascii_lowercase(),
-        }
-    }
-}
-
-impl ThemeAdapter for CliAdapter {
-    fn id(&self) -> &'static str {
-        "cli-adapter"
-    }
-
-    fn capabilities(&self) -> AdapterCapabilities {
-        let reload_supported = !matches!(self.compositor.as_str(), "dwl" | "mangowm");
-        AdapterCapabilities {
-            can_plan: true,
-            can_apply: true,
-            can_verify: true,
-            can_rollback: true,
-            reload_supported,
-        }
-    }
-
-    fn plan(&self) -> Result<(), yaswitch::core::result::YaswitchError> {
-        Ok(())
-    }
-
-    fn apply(&self) -> Result<AdapterOutcome, yaswitch::core::result::YaswitchError> {
-        if self.capabilities().reload_supported {
-            Ok(AdapterOutcome::Applied)
-        } else {
-            Ok(AdapterOutcome::Skipped {
-                reason: ReasonCode::SkipReloadUnsupported,
+    while let Some(arg) = iter.next() {
+        let mut value = |name: &str| -> Result<String, YaswitchError> {
+            iter.next().cloned().ok_or_else(|| {
+                YaswitchError::new(
+                    ReasonCode::PlannerInvalidTarget,
+                    format!("{name} requires a value"),
+                )
             })
+        };
+
+        match arg.as_str() {
+            "--theme" => flags.theme = Some(value("--theme")?),
+            "--root" => flags.root = Some(PathBuf::from(value("--root")?)),
+            "--only" => flags.only = Some(value("--only")?),
+            "--wallpaper" => flags.wallpaper = Some(value("--wallpaper")?),
+            "--dry-run" => flags.dry_run = true,
+            "--diff" => flags.diff = true,
+            "--no-reload" => flags.no_reload = true,
+            "--json" => flags.json = true,
+            other if other.starts_with('-') => {
+                return Err(YaswitchError::new(
+                    ReasonCode::PlannerInvalidTarget,
+                    format!("unknown option '{other}'"),
+                ));
+            }
+            other => flags.positional.push(other.to_string()),
         }
     }
 
-    fn verify(&self) -> Result<(), yaswitch::core::result::YaswitchError> {
-        Ok(())
+    Ok(flags)
+}
+
+/// `--root` must be absolute so the sandbox check has something to anchor on.
+fn resolve_root(flags: &Flags) -> Result<Option<PathBuf>, YaswitchError> {
+    match &flags.root {
+        Some(root) if root.is_absolute() => Ok(Some(root.clone())),
+        Some(root) => std::path::absolute(root).map(Some).map_err(|error| {
+            YaswitchError::new(
+                ReasonCode::PathNotAbsolute,
+                format!("failed to resolve --root {}: {error}", root.display()),
+            )
+        }),
+        None => Ok(None),
+    }
+}
+
+fn runtime_paths_for(flags: &Flags) -> Result<RuntimePaths, YaswitchError> {
+    let root = resolve_root(flags)?;
+    resolve_runtime_paths_with_root(root.as_deref())
+}
+
+fn planner_options(flags: &Flags, paths: &RuntimePaths, theme_dir: String) -> PlannerOptions {
+    PlannerOptions {
+        theme_dir,
+        config_root: paths.app_config_dir.clone(),
+        only: flags.only.clone(),
+        dry_run: flags.dry_run,
+        no_reload: flags.no_reload,
+        home: paths.home.clone(),
+    }
+}
+
+fn print_diffs(writes: &[PendingWrite]) {
+    let mut changed = 0;
+    for write in writes {
+        if let Some(diff) = write.diff() {
+            println!("{diff}\n");
+            changed += 1;
+        }
     }
 
-    fn rollback(&self) -> Result<(), yaswitch::core::result::YaswitchError> {
-        Ok(())
+    if changed == 0 {
+        println!("no changes: every file already matches this theme");
+    }
+}
+
+fn cmd_apply(args: &[String]) -> Result<(), YaswitchError> {
+    let flags = parse_flags(args)?;
+    let theme_dir = flags.theme.clone().ok_or_else(|| {
+        YaswitchError::new(ReasonCode::PlannerInvalidTarget, "missing --theme <path>")
+    })?;
+
+    let paths = runtime_paths_for(&flags)?;
+    let options = planner_options(&flags, &paths, theme_dir);
+    let plan = build_preflight_plan(&options)?;
+
+    if flags.diff {
+        print_diffs(&plan_writes(&plan, &options)?);
+        if flags.dry_run {
+            return Ok(());
+        }
+    }
+
+    let report = execute_plan(&plan, &options, &paths.state_dir, &paths.allowed_roots())?;
+
+    if flags.json {
+        println!("{}", report_to_json(&report)?);
+    } else {
+        print_human_report(&report, &paths);
+    }
+
+    Ok(())
+}
+
+fn cmd_cycle(args: &[String]) -> Result<(), YaswitchError> {
+    let flags = parse_flags(args)?;
+    let paths = runtime_paths_for(&flags)?;
+
+    let themes_root = paths.config_dir.join("themes");
+    let themes = list_theme_dirs(&themes_root)?;
+    if themes.is_empty() {
+        return Err(YaswitchError::new(
+            ReasonCode::ThemeCycleNoThemes,
+            format!("no valid themes under {}", themes_root.display()),
+        ));
+    }
+
+    let state_file = paths.state_dir.join("cycle_state.json");
+    let next_theme = next_theme_from_state(&state_file, &themes)?;
+
+    let options = planner_options(&flags, &paths, next_theme.to_string_lossy().to_string());
+    let plan = build_preflight_plan(&options)?;
+
+    if flags.diff {
+        print_diffs(&plan_writes(&plan, &options)?);
+        if flags.dry_run {
+            return Ok(());
+        }
+    }
+
+    let report = execute_plan(&plan, &options, &paths.state_dir, &paths.allowed_roots())?;
+
+    if !flags.dry_run {
+        write_cycle_state(&state_file, &next_theme)?;
+    }
+
+    if flags.json {
+        println!("{}", report_to_json(&report)?);
+    } else {
+        println!("cycled to {}", next_theme.display());
+        print_human_report(&report, &paths);
+    }
+
+    Ok(())
+}
+
+fn cmd_bootstrap(args: &[String]) -> Result<(), YaswitchError> {
+    let flags = parse_flags(args)?;
+    let paths = runtime_paths_for(&flags)?;
+
+    // Bootstrap edits config files independently of any theme, so it borrows
+    // the planner options only for the app selection and config root.
+    let options = PlannerOptions {
+        theme_dir: String::new(),
+        config_root: paths.app_config_dir.clone(),
+        only: flags.only.clone(),
+        dry_run: flags.dry_run,
+        no_reload: flags.no_reload,
+        home: paths.home.clone(),
+    };
+
+    let writes = plan_bootstrap_writes(&options)?;
+
+    if flags.diff {
+        print_diffs(&writes);
+        if flags.dry_run {
+            return Ok(());
+        }
+    }
+
+    if flags.dry_run {
+        for write in &writes {
+            let state = if write.is_noop() {
+                "already wired"
+            } else {
+                "would wire"
+            };
+            println!("{state}: {} -> {}", write.app_id, write.path.display());
+        }
+        return Ok(());
+    }
+
+    let written = commit_writes(&writes, &paths.state_dir, &paths.allowed_roots())?;
+
+    for write in &writes {
+        let state = if write.is_noop() { "ok" } else { "wired" };
+        println!("{state}: {} -> {}", write.app_id, write.path.display());
+    }
+    println!("\n{written} config file(s) updated");
+
+    Ok(())
+}
+
+fn cmd_doctor(args: &[String]) -> Result<(), YaswitchError> {
+    let flags = parse_flags(args)?;
+    let paths = runtime_paths_for(&flags)?;
+
+    if flags.json {
+        let report = serde_json::json!({
+            "paths": &paths,
+            "sway_session": yaswitch::core::compositor::is_sway_session(
+                &yaswitch::core::compositor::detect_current_session()
+            ),
+            "apps": registry::APPS.iter().map(|app| serde_json::json!({
+                "id": app.id,
+                "present": app.is_present(&paths.app_config_dir),
+                "bootstrapped": app.bootstrap_is_wired(&paths.app_config_dir),
+                "payload": app.payload_path(&paths.app_config_dir),
+            })).collect::<Vec<_>>(),
+        });
+
+        let json = serde_json::to_string_pretty(&report).map_err(|error| {
+            YaswitchError::new(ReasonCode::DoctorOutputFailed, error.to_string())
+        })?;
+        println!("{json}");
+        return Ok(());
+    }
+
+    if let Some(root) = &paths.sandbox_root {
+        println!("sandbox root: {}", root.display());
+    }
+    println!("config root:  {}", paths.app_config_dir.display());
+    println!(
+        "themes:       {}",
+        paths.config_dir.join("themes").display()
+    );
+    println!("state:        {}", paths.state_dir.display());
+
+    let session = yaswitch::core::compositor::detect_current_session();
+    println!(
+        "sway session: {}",
+        if yaswitch::core::compositor::is_sway_session(&session) {
+            "yes"
+        } else {
+            "no (SWAYSOCK unset; reloads will be skipped)"
+        }
+    );
+
+    println!("\napps:");
+    for app in registry::APPS {
+        let status = if !app.is_present(&paths.app_config_dir) {
+            "not installed"
+        } else if app.bootstrap_is_wired(&paths.app_config_dir) {
+            "ready"
+        } else {
+            "needs `yaswitch bootstrap`"
+        };
+        println!("  {:<8} {status}", app.id);
+    }
+
+    Ok(())
+}
+
+fn cmd_validate_theme(args: &[String]) -> Result<(), YaswitchError> {
+    let flags = parse_flags(args)?;
+    let theme_dir = flags
+        .theme
+        .clone()
+        .or_else(|| flags.positional.first().cloned())
+        .ok_or_else(|| {
+            YaswitchError::new(
+                ReasonCode::ThemeSchemaInvalid,
+                "missing theme directory argument",
+            )
+        })?;
+
+    let spec = yaswitch::core::theme_spec::load_theme_spec_from_dir(&theme_dir)?;
+    println!("valid: {}", spec.theme_name);
+    Ok(())
+}
+
+fn cmd_install_shortcut(args: &[String]) -> Result<(), YaswitchError> {
+    let flags = parse_flags(args)?;
+    let paths = runtime_paths_for(&flags)?;
+    let path = install_cycle_shortcut(&paths.config_dir)?;
+    println!("installed shortcut config: {}", path.display());
+    println!("add to your sway config:  include {}", path.display());
+    Ok(())
+}
+
+fn cmd_palette(args: &[String]) -> Result<(), YaswitchError> {
+    let flags = parse_flags(args)?;
+    let wallpaper = flags
+        .wallpaper
+        .clone()
+        .or_else(|| flags.positional.first().cloned())
+        .ok_or_else(|| {
+            YaswitchError::new(
+                ReasonCode::WallpaperPathMissing,
+                "missing --wallpaper <path>",
+            )
+        })?;
+
+    let palette = generate_palette_from_wallpaper(std::path::Path::new(&wallpaper))?;
+
+    if flags.json {
+        let json = serde_json::to_string_pretty(&palette).map_err(|error| {
+            YaswitchError::new(ReasonCode::ReportSerializationFailed, error.to_string())
+        })?;
+        println!("{json}");
+    } else {
+        println!("generated palette for {wallpaper}");
+    }
+
+    Ok(())
+}
+
+fn print_human_report(report: &yaswitch::core::report::ApplyReport, paths: &RuntimePaths) {
+    println!("{}", report.status);
+
+    let unwired: Vec<&str> = registry::APPS
+        .iter()
+        .filter(|app| {
+            app.is_present(&paths.app_config_dir) && !app.bootstrap_is_wired(&paths.app_config_dir)
+        })
+        .map(|app| app.id)
+        .collect();
+
+    if !unwired.is_empty() {
+        println!(
+            "\nnot wired up yet: {}\n  run `yaswitch bootstrap` so these apps read the theme",
+            unwired.join(", ")
+        );
     }
 }

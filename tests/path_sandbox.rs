@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
-use yaswitch::core::paths::{ensure_path_within_allowed_roots, PathEnv, RuntimePaths};
+use yaswitch::core::paths::{PathEnv, RuntimePaths, ensure_path_within_allowed_roots};
 use yaswitch::core::result::ReasonCode;
 
 #[test]
@@ -75,10 +75,12 @@ fn doctor_output_contains_required_path_keys() {
     let json: serde_json::Value =
         serde_json::from_str(&stdout).expect("expected doctor output to be valid JSON");
 
-    assert!(json.get("config_dir").is_some());
-    assert!(json.get("state_dir").is_some());
-    assert!(json.get("cache_dir").is_some());
-    assert!(json.get("backup_dir").is_some());
+    assert!(json["paths"].get("config_dir").is_some());
+    assert!(json["paths"].get("state_dir").is_some());
+    assert!(json["paths"].get("cache_dir").is_some());
+    assert!(json["paths"].get("backup_dir").is_some());
+    assert!(json["paths"].get("app_config_dir").is_some());
+    assert!(json.get("apps").is_some());
 }
 
 fn temp_test_dir(suffix: &str) -> PathBuf {

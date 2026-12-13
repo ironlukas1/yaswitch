@@ -5,16 +5,40 @@ use std::path::{Path, PathBuf};
 
 use crate::core::result::{ReasonCode, YaswitchError};
 
+/// A theme is a palette plus a wallpaper. Which apps it reaches is decided by
+/// the compiled-in registry, not by the theme.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ThemeSpec {
     pub schema_version: u8,
     pub theme_name: String,
     pub palette: Palette,
-    pub targets: HashMap<String, TargetSpec>,
     pub wallpaper: WallpaperSpec,
 }
 
+impl ThemeSpec {
+    /// Every key a registry template may reference: the 16 palette colors plus
+    /// the resolved wallpaper. `theme_root` anchors the relative wallpaper path.
+    #[must_use]
+    pub fn render_context(&self, theme_root: &Path) -> HashMap<String, String> {
+        let mut context = self.palette.context();
+        context.insert(
+            "wallpaper_path".to_string(),
+            theme_root
+                .join(&self.wallpaper.path)
+                .to_string_lossy()
+                .to_string(),
+        );
+        context.insert(
+            "wallpaper_mode".to_string(),
+            self.wallpaper.mode.as_str().to_string(),
+        );
+        context
+    }
+}
+
 #[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Palette {
     pub base00: String,
     pub base01: String,
@@ -40,21 +64,32 @@ pub struct Palette {
     pub base0f: String,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-pub struct TargetSpec {
-    pub template: String,
-    pub destination: String,
-    pub mode: TargetMode,
+impl Palette {
+    #[must_use]
+    pub fn context(&self) -> HashMap<String, String> {
+        HashMap::from([
+            ("base00".to_string(), self.base00.clone()),
+            ("base01".to_string(), self.base01.clone()),
+            ("base02".to_string(), self.base02.clone()),
+            ("base03".to_string(), self.base03.clone()),
+            ("base04".to_string(), self.base04.clone()),
+            ("base05".to_string(), self.base05.clone()),
+            ("base06".to_string(), self.base06.clone()),
+            ("base07".to_string(), self.base07.clone()),
+            ("base08".to_string(), self.base08.clone()),
+            ("base09".to_string(), self.base09.clone()),
+            ("base0A".to_string(), self.base0a.clone()),
+            ("base0B".to_string(), self.base0b.clone()),
+            ("base0C".to_string(), self.base0c.clone()),
+            ("base0D".to_string(), self.base0d.clone()),
+            ("base0E".to_string(), self.base0e.clone()),
+            ("base0F".to_string(), self.base0f.clone()),
+        ])
+    }
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum TargetMode {
-    Inject,
-    Overwrite,
-}
-
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct WallpaperSpec {
     pub path: String,
     pub mode: WallpaperMode,
@@ -90,13 +125,13 @@ pub fn load_theme_spec_from_dir(dir: impl AsRef<Path>) -> Result<ThemeSpec, Yasw
             return Err(YaswitchError::new(
                 ReasonCode::ThemeSchemaInvalid,
                 "expected exactly one of theme.yaml or theme.json",
-            ))
+            ));
         }
         (false, false) => {
             return Err(YaswitchError::new(
                 ReasonCode::ThemeSchemaInvalid,
                 "missing theme.yaml or theme.json",
-            ))
+            ));
         }
     };
 
@@ -107,19 +142,26 @@ pub fn load_theme_spec_from_dir(dir: impl AsRef<Path>) -> Result<ThemeSpec, Yasw
         )
     })?;
 
+    let parse_error = |error: String| {
+        let hint = if error.contains("targets") {
+            "\n  hint: `targets` was removed in schema 1; yaswitch now themes every app it \
+             detects. Delete the `targets:` block."
+        } else {
+            ""
+        };
+        YaswitchError::new(
+            ReasonCode::ThemeSchemaInvalid,
+            format!("failed to parse {}: {error}{hint}", path.display()),
+        )
+    };
+
     let spec: ThemeSpec = match format {
-        ThemeFormat::Yaml => serde_yaml::from_str(&content).map_err(|error| {
-            YaswitchError::new(
-                ReasonCode::ThemeSchemaInvalid,
-                format!("failed to parse {}: {}", path.display(), error),
-            )
-        })?,
-        ThemeFormat::Json => serde_json::from_str(&content).map_err(|error| {
-            YaswitchError::new(
-                ReasonCode::ThemeSchemaInvalid,
-                format!("failed to parse {}: {}", path.display(), error),
-            )
-        })?,
+        ThemeFormat::Yaml => {
+            serde_yaml::from_str(&content).map_err(|error| parse_error(error.to_string()))?
+        }
+        ThemeFormat::Json => {
+            serde_json::from_str(&content).map_err(|error| parse_error(error.to_string()))?
+        }
     };
 
     validate_theme_spec(&spec)
@@ -134,8 +176,8 @@ pub fn validate_theme_spec(spec: &ThemeSpec) -> Result<(), String> {
     if spec.theme_name.trim().is_empty() {
         return Err("theme_name must not be empty".to_string());
     }
-    if spec.targets.is_empty() {
-        return Err("targets must not be empty".to_string());
+    if spec.wallpaper.path.trim().is_empty() {
+        return Err("wallpaper.path must not be empty".to_string());
     }
     validate_hex_palette(&spec.palette)?;
     Ok(())
@@ -200,13 +242,13 @@ pub fn locate_theme_manifest(dir: impl AsRef<Path>) -> Result<ThemeLocation, Yas
             return Err(YaswitchError::new(
                 ReasonCode::ThemeSchemaInvalid,
                 "expected exactly one of theme.yaml or theme.json",
-            ))
+            ));
         }
         (false, false) => {
             return Err(YaswitchError::new(
                 ReasonCode::ThemeSchemaInvalid,
                 "missing theme.yaml or theme.json",
-            ))
+            ));
         }
     };
 

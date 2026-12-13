@@ -3,6 +3,7 @@
 pub mod core {
     pub mod compositor;
     pub mod cycle;
+    pub mod diff;
     pub mod executor;
     pub mod paths;
     pub mod planner;
@@ -13,24 +14,8 @@ pub mod core {
     pub mod transaction;
 }
 
-pub mod adapters {
-    pub mod contract;
-
-    pub mod compositor {
-        pub mod dwl;
-        pub mod hyprland;
-        pub mod mangowm;
-        pub mod niri;
-        pub mod sway;
-    }
-
-    pub mod apps {
-        pub mod gtk;
-        pub mod kitty;
-        pub mod neovim;
-        pub mod vscode;
-        pub mod waybar;
-    }
+pub mod apps {
+    pub mod registry;
 }
 
 pub mod wallpaper {

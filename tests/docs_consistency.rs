@@ -1,32 +1,85 @@
+//! Docs drift is easy to miss, so the claims that matter are asserted here.
+
 use std::fs;
 
+use yaswitch::apps::registry;
+
 #[test]
-fn docs_consistency_includes_supported_compositors() {
-    let compatibility =
-        fs::read_to_string("docs/compatibility.md").expect("expected compatibility doc");
-    let shortcuts = fs::read_to_string("docs/shortcuts.md").expect("expected shortcuts doc");
+fn readme_documents_every_registry_app() {
+    let readme = fs::read_to_string("README.md").expect("expected README");
 
-    assert!(compatibility.contains("Sway"));
-    assert!(compatibility.contains("Hyprland"));
-    assert!(compatibility.contains("Niri"));
-    assert!(compatibility.contains("DWL"));
-    assert!(compatibility.contains("MangoWM"));
+    for app in registry::APPS {
+        assert!(
+            readme.contains(app.id),
+            "README does not mention the '{}' app",
+            app.id
+        );
+    }
+}
 
-    assert!(compatibility.contains("Tier-1"));
-    assert!(compatibility.contains("Tier-2"));
-    assert!(compatibility.contains("SKIP_RELOAD_UNSUPPORTED"));
+#[test]
+fn docs_do_not_advertise_compositors_we_dropped() {
+    for path in [
+        "README.md",
+        "docs/shortcuts.md",
+        "docs/integration/shortcuts.md",
+        "docs/testing.md",
+    ] {
+        let content = fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("expected {path}: {error}"))
+            .to_lowercase();
 
-    let fixture = fs::read_to_string("tests/fixtures/compatibility/matrix.json")
-        .expect("expected compatibility fixture");
-    let fixture_matrix: Vec<serde_json::Value> =
-        serde_json::from_str(&fixture).expect("expected valid fixture json");
-    assert_eq!(fixture_matrix.len(), 5);
+        for dropped in ["hyprland", "niri", "dwl", "mangowm"] {
+            assert!(
+                !content.contains(dropped),
+                "{path} still references the dropped compositor '{dropped}'"
+            );
+        }
 
-    for row in &fixture_matrix {
-        let compositor = row["compositor"].as_str().expect("compositor field");
-        assert!(compatibility.to_lowercase().contains(compositor));
+        assert!(
+            !content.contains("--compositor"),
+            "{path} still documents the removed --compositor flag"
+        );
+    }
+}
+
+#[test]
+fn docs_describe_the_schema_without_targets() {
+    let readme = fs::read_to_string("README.md").expect("expected README");
+
+    assert!(readme.contains("schema_version"));
+    assert!(readme.contains("palette"));
+    assert!(readme.contains("wallpaper"));
+    assert!(
+        !readme.contains("targets:"),
+        "README still shows a `targets:` block"
+    );
+}
+
+#[test]
+fn the_example_theme_matches_the_current_schema() {
+    let spec = yaswitch::core::theme_spec::load_theme_spec_from_dir("examples/themes/minimal")
+        .expect("expected the shipped example theme to be valid");
+
+    assert_eq!(spec.schema_version, 1);
+}
+
+#[test]
+fn the_sandbox_script_is_executable_and_documented() {
+    let script = fs::read_to_string("scripts/sandbox.sh").expect("expected the sandbox script");
+    let testing = fs::read_to_string("docs/testing.md").expect("expected the testing doc");
+
+    for command in ["init", "diff", "apply", "sway", "headless", "reset"] {
+        assert!(
+            script.contains(&format!("cmd_{command}")),
+            "sandbox.sh is missing the '{command}' command"
+        );
     }
 
-    assert!(shortcuts.contains("yaswitch apply --theme"));
-    assert!(shortcuts.contains("yaswitch cycle --compositor sway --json"));
+    for referenced in ["init", "diff", "sway"] {
+        assert!(
+            testing.contains(&format!("sandbox.sh {referenced}")),
+            "docs/testing.md does not show 'sandbox.sh {referenced}'"
+        );
+    }
 }

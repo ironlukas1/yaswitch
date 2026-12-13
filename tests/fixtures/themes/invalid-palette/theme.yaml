@@ -1,7 +1,7 @@
 schema_version: 1
-theme_name: MissingTargets
+theme_name: InvalidPalette
 palette:
-  base00: "#000000"
+  base00: "not-a-color"
   base01: "#111111"
   base02: "#222222"
   base03: "#333333"

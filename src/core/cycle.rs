@@ -48,13 +48,12 @@ pub fn next_theme_from_state(
         None
     };
 
-    if let Some(last) = last_theme {
-        if let Some(index) = themes
+    if let Some(last) = last_theme
+        && let Some(index) = themes
             .iter()
             .position(|path| path.to_string_lossy() == last)
-        {
-            return Ok(themes[(index + 1) % themes.len()].clone());
-        }
+    {
+        return Ok(themes[(index + 1) % themes.len()].clone());
     }
 
     Ok(themes[0].clone())
@@ -104,17 +103,7 @@ pub fn write_cycle_state_for_profile(
     Ok(state_file)
 }
 
-pub fn install_cycle_shortcut(
-    compositor: &str,
-    config_dir: &Path,
-) -> Result<PathBuf, YaswitchError> {
-    if compositor != "sway" {
-        return Err(YaswitchError::new(
-            ReasonCode::ShortcutUnsupportedCompositor,
-            format!("install-shortcut currently supports sway only, got '{compositor}'"),
-        ));
-    }
-
+pub fn install_cycle_shortcut(config_dir: &Path) -> Result<PathBuf, YaswitchError> {
     let shortcut_dir = config_dir.join("shortcuts");
     std::fs::create_dir_all(&shortcut_dir).map_err(|error| {
         YaswitchError::new(
@@ -126,7 +115,7 @@ pub fn install_cycle_shortcut(
     let file = shortcut_dir.join("sway-cycle.conf");
     let content = r#"# yaswitch generated shortcut
 # Include this from your sway config: include ~/.config/yaswitch/shortcuts/sway-cycle.conf
-bindsym Mod1+Tab exec yaswitch cycle --compositor sway --json
+bindsym Mod1+Tab exec yaswitch cycle
 "#;
 
     std::fs::write(&file, content).map_err(|error| {

@@ -1,63 +1,112 @@
 # yaswitch
 
-> **One-liner:** yaswitch makes Wayland theming fast, safe, and scriptable without sacrificing control.
+> **One-liner:** one palette, applied to every app on the desktop, safely and in one keystroke.
 
-Wayland-first theme manager with transactional applies, rollback safety, wallpaper-aware palette generation, and CLI-first keyboard shortcuts.
+A theme switcher for **Sway on CachyOS**. A theme is a palette and a wallpaper;
+yaswitch knows where each app keeps its config and rewrites all of them
+transactionally, with rollback if anything fails.
 
-## Tiered compositor support
+## Scope
 
-- **Tier-1 (full path):** Sway, Hyprland, Niri
-- **Tier-2 (compatibility safe-skip):** DWL, MangoWM
+Deliberately narrow: **Sway / swayfx**, on Arch-family Linux, for this set of apps.
 
-Tier-2 targets remain non-destructive: when reload is unsupported, yaswitch reports explicit safe-skip reason codes and remediation guidance.
+| App | What gets themed | Reload |
+| --- | --- | --- |
+| kitty | full 16-colour palette, cursor, tabs, borders | `SIGUSR1`, live |
+| waybar | bar background, modules, workspace states, tooltips | `SIGUSR2`, live |
+| rofi | window, input bar, list, selection states | next launch |
+| sway | window borders and the wallpaper | `swaymsg reload`, live |
+| btop | full generated btop theme | restart |
+| gtk-3 / gtk-4 | colour definitions and base widget colours | restart, best effort |
 
-## Example theme
+Apps that are not installed are safe-skipped, not errors.
 
-An executable sample is available at `examples/themes/minimal`.
+## A theme
 
-## Run as direct executable (no cargo run)
-
-From the repository root:
-
-```bash
-./yaswitch doctor --json
-./yaswitch apply --theme examples/themes/minimal --compositor sway --dry-run --json
+```yaml
+schema_version: 1
+theme_name: Pulp
+palette:
+  base00: "#2d1b2e"   # background
+  base01: "#3d2540"
+  # ... through base0F, base16-style
+wallpaper:
+  path: "wallpaper.png"
+  mode: fill
 ```
 
-The `./yaswitch` launcher builds `target/release/yaswitch` on first run, then executes the binary directly.
+That is the whole format. A theme never names the apps it applies to — the
+compiled-in registry in [`src/apps/registry.rs`](src/apps/registry.rs) decides
+that, so every theme reaches every app automatically.
 
-Validate it with:
-
-```bash
-cargo run -- validate-theme examples/themes/minimal
-```
-
-## Current Status
-
-Implemented core through:
-- schema validation
-- path sandboxing
-- reason-code contract
-- transaction journal and rollback
-- template engine
-- adapter contract
-- preflight planner
-- executor and report contract
-- wallpaper manager and deterministic palette cache
-- CI baseline
-
-## Quickstart
+## Getting started
 
 ```bash
-cargo run -- validate-theme tests/fixtures/themes/valid-minimal
-cargo run -- apply --theme tests/fixtures/themes/valid-minimal --dry-run --json
-cargo run -- cycle --compositor sway --json
-cargo run -- install-shortcut --compositor sway
-cargo run -- doctor --json
+cargo build --release
+
+yaswitch doctor        # what is installed and what is wired up
+yaswitch bootstrap     # one-time: add an include line to each app's config
+yaswitch apply --theme ~/.config/yaswitch/themes/pulp
 ```
+
+`bootstrap` is the only command that edits a config you wrote, and it does so
+inside a marker block:
+
+```conf
+# yaswitch:begin
+include yaswitch.conf
+# yaswitch:end
+```
+
+Everything after that only rewrites the `yaswitch.*` files that yaswitch owns.
+
+## Cycling
+
+Drop theme directories in `~/.config/yaswitch/themes/`, then:
+
+```bash
+yaswitch cycle                 # advance to the next theme
+yaswitch install-shortcut      # generate a sway keybinding include
+```
+
+## Try it without touching your configs
+
+```bash
+./scripts/sandbox.sh init      # copy your configs to /tmp/yaswitch-sandbox
+./scripts/sandbox.sh diff      # preview a theme as a unified diff
+./scripts/sandbox.sh sway      # nested Sway session using the copies
+```
+
+See [docs/testing.md](docs/testing.md). Any command also takes `--root <dir>` to
+treat that directory as `$HOME`, and `--dry-run --diff` to show what would change
+without writing.
+
+## Commands
+
+```text
+yaswitch apply --theme <path> [--only <app>] [--dry-run] [--diff] [--no-reload] [--json]
+yaswitch cycle [--dry-run] [--diff] [--no-reload] [--json]
+yaswitch bootstrap [--only <app>] [--dry-run] [--diff]
+yaswitch doctor [--json]
+yaswitch validate-theme <path>
+yaswitch install-shortcut
+yaswitch palette --wallpaper <path> [--json]
+```
+
+All of them accept `--root <dir>`.
+
+## Safety
+
+- yaswitch owns whole files; your configs are edited once, inside markers.
+- Writes go through a journalled transaction with automatic rollback.
+- Only registry app directories are writable; anything else is
+  `PATH_OUTSIDE_ALLOWED_ROOT`.
+- A concurrent apply is refused with `TRANSACTION_LOCK_BUSY` rather than
+  interleaved.
+- Failed reloads never fail an apply — the files are already correct.
 
 ## Documentation
 
-- Compatibility: `docs/compatibility.md`
-- Shortcuts: `docs/shortcuts.md`
-- Integration snippets: `docs/integration/shortcuts.md`
+- Testing and the sandbox: [docs/testing.md](docs/testing.md)
+- Shortcuts: [docs/shortcuts.md](docs/shortcuts.md)
+- Integration snippets: [docs/integration/shortcuts.md](docs/integration/shortcuts.md)

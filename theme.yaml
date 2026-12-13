@@ -17,11 +17,6 @@ palette:
   base0D: "#DDDDDD"
   base0E: "#EEEEEE"
   base0F: "#FFFFFF"
-targets:
-  kitty:
-    template: "missing-template.conf"
-    destination: "kitty.conf"
-    mode: inject
 wallpaper:
   path: "wallpaper.png"
   mode: fill
