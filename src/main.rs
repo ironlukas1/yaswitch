@@ -4,14 +4,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use yaswitch::apps::registry;
-use yaswitch::core::cycle::{
-    install_cycle_shortcut, list_theme_dirs, next_theme_from_state, write_cycle_state,
-};
+use yaswitch::core::cycle::{active_theme_index, install_cycle_shortcut, list_theme_dirs};
 use yaswitch::core::executor::{
     PendingWrite, commit_writes, execute_plan, plan_bootstrap_writes, plan_writes,
 };
 use yaswitch::core::paths::{RuntimePaths, resolve_runtime_paths_with_root};
-use yaswitch::core::planner::{PlannerOptions, build_preflight_plan};
+use yaswitch::core::planner::{ActionStatus, ActionType, PlannerOptions, build_preflight_plan};
 use yaswitch::core::report::report_to_json;
 use yaswitch::core::result::{ReasonCode, YaswitchError};
 use yaswitch::core::themes::discover_themes;
@@ -186,8 +184,16 @@ fn cmd_apply(args: &[String]) -> Result<(), YaswitchError> {
         YaswitchError::new(ReasonCode::PlannerInvalidTarget, "missing --theme <path>")
     })?;
 
+    // The path outlives this process in the sway config and the state file.
+    let theme_dir = std::path::absolute(&theme_dir).map_err(|error| {
+        YaswitchError::new(
+            ReasonCode::PathNotAbsolute,
+            format!("failed to resolve --theme {theme_dir}: {error}"),
+        )
+    })?;
+
     let paths = runtime_paths_for(&flags)?;
-    let options = planner_options(&flags, &paths, theme_dir);
+    let options = planner_options(&flags, &paths, theme_dir.to_string_lossy().to_string());
     let plan = build_preflight_plan(&options)?;
 
     if flags.diff {
@@ -217,12 +223,17 @@ fn cmd_cycle(args: &[String]) -> Result<(), YaswitchError> {
     if themes.is_empty() {
         return Err(YaswitchError::new(
             ReasonCode::ThemeCycleNoThemes,
-            format!("no valid themes under {}", themes_root.display()),
+            format!(
+                "no valid themes under {}; run `yaswitch install-themes`",
+                themes_root.display()
+            ),
         ));
     }
 
     let state_file = paths.state_dir.join("cycle_state.json");
-    let next_theme = next_theme_from_state(&state_file, &themes)?;
+    let next =
+        active_theme_index(&state_file, &themes).map_or(0, |index| (index + 1) % themes.len());
+    let next_theme = &themes[next];
 
     let options = planner_options(&flags, &paths, next_theme.to_string_lossy().to_string());
     let plan = build_preflight_plan(&options)?;
@@ -235,10 +246,6 @@ fn cmd_cycle(args: &[String]) -> Result<(), YaswitchError> {
     }
 
     let report = execute_plan(&plan, &options, &paths.state_dir, &paths.allowed_roots())?;
-
-    if !flags.dry_run {
-        write_cycle_state(&state_file, &next_theme)?;
-    }
 
     if flags.json {
         println!("{}", report_to_json(&report)?);
@@ -281,7 +288,10 @@ fn cmd_pick(args: &[String]) -> Result<(), YaswitchError> {
     if themes.is_empty() {
         return Err(YaswitchError::new(
             ReasonCode::ThemeCycleNoThemes,
-            format!("no valid themes under {}", themes_root.display()),
+            format!(
+                "no valid themes under {}; run `yaswitch install-themes`",
+                themes_root.display()
+            ),
         ));
     }
 
@@ -292,9 +302,6 @@ fn cmd_pick(args: &[String]) -> Result<(), YaswitchError> {
     let options = planner_options(&flags, &paths, theme.path.to_string_lossy().to_string());
     let plan = build_preflight_plan(&options)?;
     let report = execute_plan(&plan, &options, &paths.state_dir, &paths.allowed_roots())?;
-    if !flags.dry_run {
-        write_cycle_state(&state_file, &theme.path)?;
-    }
 
     if flags.json {
         println!("{}", report_to_json(&report)?);
@@ -342,7 +349,12 @@ fn cmd_bootstrap(args: &[String]) -> Result<(), YaswitchError> {
         return Ok(());
     }
 
-    let written = commit_writes(&writes, &paths.state_dir, &paths.allowed_roots())?;
+    let written = commit_writes(
+        &writes,
+        &paths.state_dir,
+        &paths.allowed_roots(),
+        &paths.home,
+    )?;
 
     for write in &writes {
         let state = if write.is_noop() { "ok" } else { "wired" };
@@ -521,6 +533,16 @@ fn cmd_palette(args: &[String]) -> Result<(), YaswitchError> {
 
 fn print_human_report(report: &yaswitch::core::report::ApplyReport, paths: &RuntimePaths) {
     println!("{}", report.status);
+
+    for action in &report.actions {
+        let outcome = match (action.action_type, action.action_status) {
+            (ActionType::Reload, ActionStatus::Failed) => "failed",
+            (ActionType::Reload, ActionStatus::Skipped) => "skipped",
+            _ => continue,
+        };
+        let note = action.remediation_note.as_deref().unwrap_or_default();
+        println!("reload {outcome}: {}: {note}", action.target);
+    }
 
     let unwired: Vec<&str> = registry::APPS
         .iter()

@@ -1,5 +1,6 @@
 use std::env;
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use crate::core::result::{ReasonCode, YaswitchError};
@@ -21,10 +22,6 @@ pub struct RuntimePaths {
 }
 
 impl RuntimePaths {
-    pub fn from_env(env: &PathEnv) -> Result<Self, YaswitchError> {
-        Self::from_env_with_root(env, None)
-    }
-
     /// Resolve every path yaswitch may touch.
     ///
     /// With `root` set, that directory stands in for `$HOME` and the ambient
@@ -90,11 +87,6 @@ impl RuntimePaths {
         roots.extend(crate::apps::registry::sandbox_dirs(&self.app_config_dir));
         roots
     }
-
-    #[must_use]
-    pub fn is_sandboxed(&self) -> bool {
-        self.sandbox_root.is_some()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -117,37 +109,52 @@ impl PathEnv {
     }
 }
 
-pub fn resolve_runtime_paths() -> Result<RuntimePaths, YaswitchError> {
-    RuntimePaths::from_env(&PathEnv::from_process())
-}
-
 /// Runtime paths for an optional `--root` sandbox, falling back to the real
 /// environment when no root is given.
+///
+/// A sandbox holding symlinks that lead out of it (say, a copy that kept its
+/// dotfile links) is refused, since writing through them would edit real files.
 pub fn resolve_runtime_paths_with_root(root: Option<&Path>) -> Result<RuntimePaths, YaswitchError> {
-    RuntimePaths::from_env_with_root(&PathEnv::from_process(), root)
+    let paths = RuntimePaths::from_env_with_root(&PathEnv::from_process(), root)?;
+
+    if let Some(root) = root {
+        let real_root = resolve_symlinks(&normalize_absolute(root)?)?;
+        for dir in paths.allowed_roots() {
+            let real_dir = resolve_symlinks(&normalize_absolute(&dir)?)?;
+            if !real_dir.starts_with(&real_root) {
+                return Err(YaswitchError::new(
+                    ReasonCode::PathOutsideAllowedRoot,
+                    format!(
+                        "{} leads to {}, outside --root {}",
+                        dir.display(),
+                        real_dir.display(),
+                        root.display()
+                    ),
+                ));
+            }
+        }
+    }
+
+    Ok(paths)
 }
 
+/// Check that `candidate` lies under an allowed root and return the real file
+/// to write, with every symlink followed.
+///
+/// Dotfile managers link single files and subdirectories as well as whole app
+/// directories, so the real file may also be anywhere under `home`.
 pub fn ensure_path_within_allowed_roots(
     candidate: impl AsRef<Path>,
     allowed_roots: &[PathBuf],
-) -> Result<(), YaswitchError> {
-    if allowed_roots.is_empty() {
-        return Err(YaswitchError::new(
-            ReasonCode::PathOutsideAllowedRoot,
-            "no allowed roots configured",
-        ));
-    }
-
+    home: &Path,
+) -> Result<PathBuf, YaswitchError> {
     let candidate = normalize_absolute(candidate.as_ref())?;
-    let normalized_roots = allowed_roots
+    let mut roots = allowed_roots
         .iter()
         .map(|root| normalize_absolute(root))
         .collect::<Result<Vec<_>, _>>()?;
 
-    if !normalized_roots
-        .iter()
-        .any(|root| candidate.starts_with(root))
-    {
+    if !roots.iter().any(|root| candidate.starts_with(root)) {
         return Err(YaswitchError::new(
             ReasonCode::PathOutsideAllowedRoot,
             format!(
@@ -157,55 +164,58 @@ pub fn ensure_path_within_allowed_roots(
         ));
     }
 
-    if let Some(existing_ancestor) = nearest_existing_ancestor(&candidate) {
-        let candidate_real_path = fs::canonicalize(&existing_ancestor).map_err(|error| {
-            YaswitchError::new(
-                ReasonCode::PathOutsideAllowedRoot,
-                format!(
-                    "failed to canonicalize {}: {}",
-                    existing_ancestor.display(),
-                    error
-                ),
-            )
-        })?;
-
-        let canonical_roots = normalized_roots
-            .iter()
-            .map(|root| fs::canonicalize(root).unwrap_or_else(|_| root.clone()))
-            .collect::<Vec<_>>();
-
-        if !canonical_roots
-            .iter()
-            .any(|root| candidate_real_path.starts_with(root))
-        {
-            return Err(YaswitchError::new(
-                ReasonCode::PathOutsideAllowedRoot,
-                format!(
-                    "resolved path {} escapes configured sandbox roots",
-                    candidate_real_path.display()
-                ),
-            ));
+    roots.push(normalize_absolute(home)?);
+    let real_path = resolve_symlinks(&candidate)?;
+    for root in &roots {
+        if real_path.starts_with(resolve_symlinks(root)?) {
+            return Ok(real_path);
         }
     }
 
-    Ok(())
+    Err(YaswitchError::new(
+        ReasonCode::PathOutsideAllowedRoot,
+        format!(
+            "{} leads to {}, outside the home directory",
+            candidate.display(),
+            real_path.display()
+        ),
+    ))
+}
+
+fn resolve_symlinks(path: &Path) -> Result<PathBuf, YaswitchError> {
+    follow_links(path).map_err(|error| {
+        YaswitchError::new(
+            ReasonCode::PathOutsideAllowedRoot,
+            format!("failed to resolve {}: {error}", path.display()),
+        )
+    })
+}
+
+/// `canonicalize` for paths whose tail may not exist yet. A dangling symlink
+/// resolves to the place it points at.
+fn follow_links(path: &Path) -> io::Result<PathBuf> {
+    match fs::canonicalize(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                return Err(error);
+            };
+            let Ok(link) = fs::read_link(path) else {
+                return Ok(follow_links(parent)?.join(name));
+            };
+            let target = parent.join(link);
+            match (target.parent(), target.file_name()) {
+                (Some(dir), Some(name)) => follow_links(&fs::canonicalize(dir)?.join(name)),
+                _ => Err(error),
+            }
+        }
+        other => other,
+    }
 }
 
 fn resolve_xdg_base(explicit: Option<&Path>, home: &Path, fallback_suffix: &str) -> PathBuf {
     explicit
         .map(Path::to_path_buf)
         .unwrap_or_else(|| home.join(fallback_suffix))
-}
-
-fn nearest_existing_ancestor(path: &Path) -> Option<PathBuf> {
-    let mut current = Some(path);
-    while let Some(candidate) = current {
-        if candidate.exists() {
-            return Some(candidate.to_path_buf());
-        }
-        current = candidate.parent();
-    }
-    None
 }
 
 fn normalize_absolute(path: &Path) -> Result<PathBuf, YaswitchError> {

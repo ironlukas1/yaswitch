@@ -3,13 +3,12 @@ use std::path::{Path, PathBuf};
 
 use crate::apps::registry::{self, AppSpec, Reload};
 use crate::core::result::{ReasonCode, YaswitchError};
-use crate::core::theme_spec::load_theme_spec_from_dir;
+use crate::core::theme_spec::load_applicable_theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlanStatus {
     Planned,
-    Invalid,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -36,7 +35,6 @@ pub enum ActionStatus {
     Applied,
     Skipped,
     Failed,
-    RolledBack,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -95,8 +93,8 @@ pub fn selected_apps(options: &PlannerOptions) -> Result<Vec<&'static AppSpec>, 
 }
 
 pub fn build_preflight_plan(options: &PlannerOptions) -> Result<PreflightPlan, YaswitchError> {
-    // Loading validates the theme even though the plan only needs its presence.
-    let _spec = load_theme_spec_from_dir(Path::new(&options.theme_dir))?;
+    // A theme that cannot be applied has to fail here, before anything is written.
+    load_applicable_theme(Path::new(&options.theme_dir))?;
 
     let apps = selected_apps(options)?;
     let config_root = options.config_root.as_path();

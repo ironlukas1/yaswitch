@@ -1,20 +1,56 @@
 use serde::Serialize;
 
-use crate::core::planner::{ActionStatus, PreflightPlan, RiskLevel};
+use crate::core::planner::{ActionStatus, ActionType, PreflightPlan, RiskLevel};
 use crate::core::result::{ReasonCode, YaswitchError};
 
 impl ApplyReport {
+    /// Every file landed; reloads report for themselves.
+    pub fn mark_written(&mut self) {
+        for action in &mut self.actions {
+            if action.action_status == ActionStatus::Planned
+                && action.action_type != ActionType::Reload
+            {
+                action.action_status = ActionStatus::Applied;
+            }
+        }
+    }
+
+    pub fn mark_reloaded(&mut self, action_id: &str) {
+        if let Some(action) = self.actions.iter_mut().find(|a| a.id == action_id) {
+            action.action_status = ActionStatus::Applied;
+        }
+    }
+
     /// Record that an app's files were written but the running process could
     /// not be told to re-read them. The apply itself still succeeded.
-    pub fn mark_reload_failed(&mut self, action_id: &str, app_id: &str) {
-        let code = ReasonCode::ReloadFailed.as_str().to_string();
+    pub fn mark_reload_failed(&mut self, action_id: &str, app_id: &str, detail: &str) {
+        self.summary.failed_actions += 1;
+        self.explain(
+            action_id,
+            ActionStatus::Failed,
+            ReasonCode::ReloadFailed,
+            format!("{detail}; {app_id} config was written, so restart {app_id} to see it."),
+        );
+    }
 
+    /// Record a reload that was not attempted because the session it would
+    /// reach is missing or is not the one this run is for.
+    pub fn mark_reload_skipped(&mut self, action_id: &str, detail: &str) {
+        self.summary.skipped_actions += 1;
+        self.explain(
+            action_id,
+            ActionStatus::Skipped,
+            ReasonCode::CompositorSocketUnavailable,
+            detail.to_string(),
+        );
+    }
+
+    fn explain(&mut self, action_id: &str, status: ActionStatus, code: ReasonCode, note: String) {
+        let code = code.as_str().to_string();
         if let Some(action) = self.actions.iter_mut().find(|a| a.id == action_id) {
-            action.action_status = ActionStatus::Failed;
+            action.action_status = status;
             action.reason_code = Some(code.clone());
-            action.remediation_note = Some(format!(
-                "{app_id} config was written, but the running process did not reload; restart it."
-            ));
+            action.remediation_note = Some(note);
         }
 
         if !self.reason_codes.contains(&code) {
@@ -28,6 +64,7 @@ pub struct ReportSummary {
     pub planned_actions: usize,
     pub high_risk_actions: usize,
     pub skipped_actions: usize,
+    pub failed_actions: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -68,6 +105,7 @@ pub fn build_report_from_plan(plan: &PreflightPlan, status: &str) -> ApplyReport
             planned_actions: plan.actions.len(),
             high_risk_actions,
             skipped_actions,
+            failed_actions: 0,
         },
     }
 }

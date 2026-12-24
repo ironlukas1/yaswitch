@@ -86,7 +86,7 @@ fn themed_home(label: &str, hex: &str) -> (SandboxHome, PlannerOptions) {
         .collect();
 
     let writes = plan_bootstrap_writes(&options).unwrap();
-    commit_writes(&writes, &home.state_dir(), &roots).unwrap();
+    commit_writes(&writes, &home.state_dir(), &roots, &home.root).unwrap();
     let plan = build_preflight_plan(&options).unwrap();
     execute_plan(&plan, &options, &home.state_dir(), &roots).unwrap();
     (home, options)

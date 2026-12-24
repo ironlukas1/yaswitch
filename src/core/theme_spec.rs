@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::core::result::{ReasonCode, YaswitchError};
+use crate::wallpaper::manager::validate_wallpaper_path;
 
 /// A theme is a palette plus a wallpaper. Which apps it reaches is decided by
 /// the compiled-in registry, not by the theme.
@@ -22,13 +23,13 @@ impl ThemeSpec {
     #[must_use]
     pub fn render_context(&self, theme_root: &Path) -> HashMap<String, String> {
         let mut context = self.palette.context();
+        let wallpaper = theme_root.join(&self.wallpaper.path);
+        let wallpaper = wallpaper.to_string_lossy();
         context.insert(
-            "wallpaper_path".to_string(),
-            theme_root
-                .join(&self.wallpaper.path)
-                .to_string_lossy()
-                .to_string(),
+            "wallpaper_path_sway".to_string(),
+            quote_for_sway_config(&wallpaper),
         );
+        context.insert("wallpaper_path".to_string(), wallpaper.to_string());
         context.insert(
             "wallpaper_mode".to_string(),
             self.wallpaper.mode.as_str().to_string(),
@@ -129,6 +130,37 @@ impl WallpaperMode {
             WallpaperMode::Center => "center",
         }
     }
+}
+
+/// Quote a path for `output * bg <path>` in a sway config.
+///
+/// sway expands the path with wordexp(3), so an unquoted `$(...)` would run as
+/// a command. Characters special to wordexp are escaped first, then the result
+/// is escaped again for sway's own string parsing. The empty quotes after `$`
+/// keep sway from seeing the name of one of its variables.
+fn quote_for_sway_config(path: &str) -> String {
+    let mut quoted = String::from("\"");
+    for ch in path.chars() {
+        match ch {
+            '$' => quoted.push_str("\\\\$''"),
+            '"' | '\\' => quoted.extend(["\\\\\\", ch.encode_utf8(&mut [0; 4])]),
+            _ if ch.is_ascii() && !ch.is_ascii_alphanumeric() && !"/._-".contains(ch) => {
+                quoted.push_str("\\\\");
+                quoted.push(ch);
+            }
+            _ => quoted.push(ch),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// Load a theme and make sure its wallpaper can be used.
+pub fn load_applicable_theme(dir: impl AsRef<Path>) -> Result<ThemeSpec, YaswitchError> {
+    let dir = dir.as_ref();
+    let spec = load_theme_spec_from_dir(dir)?;
+    validate_wallpaper_path(&dir.join(&spec.wallpaper.path))?;
+    Ok(spec)
 }
 
 pub fn load_theme_spec_from_dir(dir: impl AsRef<Path>) -> Result<ThemeSpec, YaswitchError> {
@@ -241,37 +273,4 @@ fn is_hex_color(value: &str) -> bool {
 enum ThemeFormat {
     Yaml,
     Json,
-}
-
-pub struct ThemeLocation {
-    pub root: PathBuf,
-    pub manifest: PathBuf,
-}
-
-pub fn locate_theme_manifest(dir: impl AsRef<Path>) -> Result<ThemeLocation, YaswitchError> {
-    let dir = dir.as_ref();
-    let yaml_path = dir.join("theme.yaml");
-    let json_path = dir.join("theme.json");
-
-    let manifest = match (yaml_path.exists(), json_path.exists()) {
-        (true, false) => yaml_path,
-        (false, true) => json_path,
-        (true, true) => {
-            return Err(YaswitchError::new(
-                ReasonCode::ThemeSchemaInvalid,
-                "expected exactly one of theme.yaml or theme.json",
-            ));
-        }
-        (false, false) => {
-            return Err(YaswitchError::new(
-                ReasonCode::ThemeSchemaInvalid,
-                "missing theme.yaml or theme.json",
-            ));
-        }
-    };
-
-    Ok(ThemeLocation {
-        root: dir.to_path_buf(),
-        manifest,
-    })
 }

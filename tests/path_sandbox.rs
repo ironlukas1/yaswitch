@@ -13,7 +13,8 @@ fn xdg_path_resolution_uses_expected_defaults() {
         xdg_cache_home: None,
     };
 
-    let paths = RuntimePaths::from_env(&env).expect("expected runtime path resolution to work");
+    let paths = RuntimePaths::from_env_with_root(&env, None)
+        .expect("expected runtime path resolution to work");
 
     assert_eq!(paths.config_dir, home.join(".config").join("yaswitch"));
     assert_eq!(paths.state_dir, home.join(".local/state").join("yaswitch"));
@@ -29,8 +30,9 @@ fn path_sandbox_blocks_dotdot_escape() {
     let allowed_root = PathBuf::from("/tmp/yaswitch-root");
     let candidate = PathBuf::from("/tmp/yaswitch-root/subdir/../../etc/passwd");
 
-    let error = ensure_path_within_allowed_roots(candidate, &[allowed_root])
-        .expect_err("expected dotdot traversal to be rejected");
+    let error =
+        ensure_path_within_allowed_roots(candidate, &[allowed_root], std::path::Path::new("/tmp"))
+            .expect_err("expected dotdot traversal to be rejected");
 
     assert_eq!(error.code(), ReasonCode::PathOutsideAllowedRoot);
     assert_eq!(error.code().as_str(), "PATH_OUTSIDE_ALLOWED_ROOT");
@@ -51,8 +53,12 @@ fn path_sandbox_blocks_symlink_escape() {
 
     let escaped_target = symlinked_dir.join("stolen.conf");
 
-    let error = ensure_path_within_allowed_roots(escaped_target, &[sandbox_root])
-        .expect_err("expected symlink escape path to be rejected");
+    let error = ensure_path_within_allowed_roots(
+        escaped_target,
+        std::slice::from_ref(&sandbox_root),
+        &sandbox_root,
+    )
+    .expect_err("expected symlink escape path to be rejected");
 
     assert_eq!(error.code(), ReasonCode::PathOutsideAllowedRoot);
 }

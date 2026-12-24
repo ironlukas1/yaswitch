@@ -1,376 +1,290 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::fs;
-use std::io::Write;
+use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::core::result::{ReasonCode, YaswitchError};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct JournalEntry {
-    pub target_path: PathBuf,
-    pub backup_path: Option<PathBuf>,
+#[derive(Debug, Serialize, Deserialize)]
+struct JournalEntry {
+    target_path: PathBuf,
+    /// `None` when the file did not exist before.
+    backup_path: Option<PathBuf>,
+    /// What this transaction wrote. Undo only touches a file that still holds
+    /// it, so an edit made since an interrupted run is never reverted. Journals
+    /// from older versions lack it and are left alone.
+    #[serde(default)]
+    written: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TransactionJournal {
-    pub id: String,
-    pub backup_root: PathBuf,
-    pub entries: Vec<JournalEntry>,
-    pub committed: bool,
-    pub lock_path: PathBuf,
+#[derive(Debug, Serialize, Deserialize)]
+struct TransactionJournal {
+    entries: Vec<JournalEntry>,
+    /// Set once nothing is left to undo.
+    committed: bool,
 }
 
+/// A set of file writes that either all land or are all undone. Holds the apply
+/// lock while it lives.
 pub struct Transaction {
-    journal_path: PathBuf,
+    root: PathBuf,
     journal: TransactionJournal,
-    staged_backups: HashMap<PathBuf, Option<PathBuf>>,
-    lock_path: PathBuf,
-    lock_released: bool,
+    /// The kernel drops this lock with the process, so a killed apply never
+    /// leaves a stale one behind.
+    _lock: File,
 }
 
 impl Transaction {
+    /// Take the apply lock, undo whatever an interrupted run left half done,
+    /// and start a new transaction.
     pub fn begin(state_root: &Path) -> Result<Self, YaswitchError> {
-        fs::create_dir_all(state_root).map_err(|error| {
-            YaswitchError::new(
-                ReasonCode::TransactionIoFailed,
-                format!("failed to create transaction state root: {error}"),
-            )
-        })?;
-
-        let id = unique_id();
-        let tx_root = state_root.join("transactions").join(&id);
-        let backup_root = tx_root.join("backups");
         let lock_root = state_root.join("locks");
-        fs::create_dir_all(&backup_root).map_err(|error| {
-            YaswitchError::new(
-                ReasonCode::TransactionIoFailed,
-                format!(
-                    "failed to create backup root {}: {error}",
-                    backup_root.display()
-                ),
-            )
-        })?;
+        fs::create_dir_all(&lock_root).map_err(io_failed("creating", &lock_root))?;
+        let lock = acquire_lock(&lock_root.join("apply.lock"))?;
 
-        fs::create_dir_all(&lock_root).map_err(|error| {
-            YaswitchError::new(
-                ReasonCode::TransactionIoFailed,
-                format!(
-                    "failed to create lock root {}: {error}",
-                    lock_root.display()
-                ),
-            )
-        })?;
+        let transactions = state_root.join("transactions");
+        fs::create_dir_all(&transactions).map_err(io_failed("creating", &transactions))?;
+        recover_interrupted(&transactions)?;
 
-        let lock_path = lock_root.join("apply.lock");
-        acquire_lock(&lock_path)?;
+        // Private, because backups and the journal copy the user's configs.
+        let root = transactions.join(unique_id());
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(root.join("backups"))
+            .map_err(io_failed("creating", &root))?;
 
-        let journal = TransactionJournal {
-            id,
-            backup_root: backup_root.clone(),
-            entries: Vec::new(),
-            committed: false,
-            lock_path: lock_path.clone(),
+        let tx = Self {
+            root,
+            journal: TransactionJournal {
+                entries: Vec::new(),
+                committed: false,
+            },
+            _lock: lock,
         };
-
-        let journal_path = tx_root.join("journal.json");
-        persist_journal(&journal_path, &journal)?;
-
-        Ok(Self {
-            journal_path,
-            journal,
-            staged_backups: HashMap::new(),
-            lock_path,
-            lock_released: false,
-        })
+        persist_journal(&tx.root, &tx.journal)?;
+        Ok(tx)
     }
 
+    /// Replace `target_path` in one step, keeping its permissions. The path
+    /// must already be resolved: renaming over a symlink would replace the link.
     pub fn write_file_atomic(
         &mut self,
         target_path: &Path,
         content: &str,
     ) -> Result<(), YaswitchError> {
         if let Some(parent) = target_path.parent() {
-            fs::create_dir_all(parent).map_err(|error| {
-                YaswitchError::new(
-                    ReasonCode::TransactionIoFailed,
-                    format!(
-                        "failed creating parent directory {}: {error}",
-                        parent.display()
-                    ),
-                )
-            })?;
+            fs::create_dir_all(parent).map_err(io_failed("creating", parent))?;
         }
 
-        if !self.staged_backups.contains_key(target_path) {
-            let backup_path = if target_path.exists() {
-                let backup_name = format!(
-                    "{}-{}.bak",
-                    sanitize_path(target_path),
-                    self.journal.entries.len()
-                );
-                let backup_path = self.journal.backup_root.join(backup_name);
-                fs::copy(target_path, &backup_path).map_err(|error| {
-                    YaswitchError::new(
-                        ReasonCode::TransactionIoFailed,
-                        format!(
-                            "failed backing up {} to {}: {error}",
-                            target_path.display(),
-                            backup_path.display()
-                        ),
-                    )
-                })?;
-                Some(backup_path)
-            } else {
-                None
-            };
+        let permissions = match fs::metadata(target_path) {
+            Ok(metadata) => Some(metadata.permissions()),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(io_failed("reading", target_path)(error)),
+        };
 
-            self.staged_backups
-                .insert(target_path.to_path_buf(), backup_path.clone());
-            self.journal.entries.push(JournalEntry {
-                target_path: target_path.to_path_buf(),
-                backup_path,
-            });
-            persist_journal(&self.journal_path, &self.journal)?;
-        }
+        let backup_path = if permissions.is_some() {
+            let backup = self
+                .root
+                .join("backups")
+                .join(format!("{}.bak", self.journal.entries.len()));
+            fs::copy(target_path, &backup)
+                .and_then(|_| File::open(&backup)?.sync_all())
+                .map_err(io_failed("backing up", target_path))?;
+            Some(backup)
+        } else {
+            None
+        };
 
-        let tmp_path = target_path.with_extension("yaswitch.tmp");
-        {
-            let mut file = fs::File::create(&tmp_path).map_err(|error| {
-                YaswitchError::new(
-                    ReasonCode::TransactionIoFailed,
-                    format!(
-                        "failed creating temporary file {}: {error}",
-                        tmp_path.display()
-                    ),
-                )
-            })?;
+        self.journal.entries.push(JournalEntry {
+            target_path: target_path.to_path_buf(),
+            backup_path,
+            written: Some(content.to_string()),
+        });
+        persist_journal(&self.root, &self.journal)?;
 
-            file.write_all(content.as_bytes()).map_err(|error| {
-                YaswitchError::new(
-                    ReasonCode::TransactionIoFailed,
-                    format!(
-                        "failed writing temporary file {}: {error}",
-                        tmp_path.display()
-                    ),
-                )
-            })?;
-            file.sync_all().map_err(|error| {
-                YaswitchError::new(
-                    ReasonCode::TransactionIoFailed,
-                    format!(
-                        "failed syncing temporary file {}: {error}",
-                        tmp_path.display()
-                    ),
-                )
-            })?;
-        }
-
-        fs::rename(&tmp_path, target_path).map_err(|error| {
-            YaswitchError::new(
-                ReasonCode::TransactionIoFailed,
-                format!(
-                    "failed atomic rename {} -> {}: {error}",
-                    tmp_path.display(),
-                    target_path.display()
-                ),
-            )
-        })?;
-
-        Ok(())
+        replace_file(target_path, content.as_bytes(), permissions)
+            .map_err(io_failed("writing", target_path))
     }
 
-    pub fn commit(mut self) -> Result<(), YaswitchError> {
+    /// Make the writes final. `keep_backups` leaves copies of the originals in
+    /// the state directory; without it the transaction leaves nothing behind.
+    pub fn commit(&mut self, keep_backups: bool) -> Result<(), YaswitchError> {
         self.journal.committed = true;
-        persist_journal(&self.journal_path, &self.journal)?;
-        self.release_lock()?;
+        persist_journal(&self.root, &self.journal)?;
+        if !keep_backups || self.journal.entries.is_empty() {
+            self.discard();
+        }
         Ok(())
     }
 
     pub fn rollback(&mut self) -> Result<(), YaswitchError> {
-        rollback_from_journal(&self.journal)?;
-        self.release_lock()
-    }
-
-    pub fn rollback_token(&self) -> RollbackToken {
-        RollbackToken {
-            journal_path: self.journal_path.clone(),
-        }
-    }
-
-    pub fn journal(&self) -> &TransactionJournal {
-        &self.journal
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct RollbackToken {
-    journal_path: PathBuf,
-}
-
-impl RollbackToken {
-    pub fn recover(self) -> Result<(), YaswitchError> {
-        let journal_content = fs::read_to_string(&self.journal_path).map_err(|error| {
+        undo(&self.journal).map_err(|error| {
             YaswitchError::new(
-                ReasonCode::TransactionIoFailed,
+                error.code(),
                 format!(
-                    "failed reading journal {}: {error}",
-                    self.journal_path.display()
+                    "{}; the originals are in {}",
+                    error.message(),
+                    self.root.join("backups").display()
                 ),
             )
         })?;
+        self.discard();
+        Ok(())
+    }
 
-        let journal: TransactionJournal =
-            serde_json::from_str(&journal_content).map_err(|error| {
-                YaswitchError::new(
-                    ReasonCode::TransactionJournalInvalid,
-                    format!(
-                        "invalid transaction journal {}: {error}",
-                        self.journal_path.display()
-                    ),
-                )
-            })?;
-
-        if journal.committed {
-            let _ = release_lock_file(&journal.lock_path);
-            return Ok(());
-        }
-
-        rollback_from_journal(&journal)?;
-        release_lock_file(&journal.lock_path)
+    /// Best effort: a leftover directory costs disk space, not correctness.
+    fn discard(&self) {
+        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
-pub fn rollback_from_journal(journal: &TransactionJournal) -> Result<(), YaswitchError> {
-    for entry in journal.entries.iter().rev() {
-        match &entry.backup_path {
-            Some(backup) => {
-                if let Some(parent) = entry.target_path.parent() {
-                    fs::create_dir_all(parent).map_err(|error| {
-                        YaswitchError::new(
-                            ReasonCode::TransactionIoFailed,
-                            format!(
-                                "failed creating rollback parent {}: {error}",
-                                parent.display()
-                            ),
-                        )
-                    })?;
-                }
-                fs::copy(backup, &entry.target_path).map_err(|error| {
-                    YaswitchError::new(
-                        ReasonCode::TransactionIoFailed,
-                        format!(
-                            "failed restoring backup {} to {}: {error}",
-                            backup.display(),
-                            entry.target_path.display()
-                        ),
-                    )
-                })?;
+/// Undo runs that died before committing. Needs the apply lock, which proves
+/// that whoever wrote an uncommitted journal is gone.
+fn recover_interrupted(transactions: &Path) -> Result<(), YaswitchError> {
+    let mut roots: Vec<PathBuf> = fs::read_dir(transactions)
+        .map_err(io_failed("reading", transactions))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect();
+    roots.sort();
+
+    for root in roots.into_iter().rev() {
+        let Ok(content) = fs::read(root.join("journal.json")) else {
+            continue;
+        };
+        let mut journal: TransactionJournal = match serde_json::from_slice(&content) {
+            Ok(journal) => journal,
+            Err(error) => {
+                eprintln!(
+                    "warning: ignoring damaged journal in {}: {error}",
+                    root.display()
+                );
+                continue;
             }
-            None => {
-                if entry.target_path.exists() {
-                    fs::remove_file(&entry.target_path).map_err(|error| {
-                        YaswitchError::new(
-                            ReasonCode::TransactionIoFailed,
-                            format!(
-                                "failed removing newly-created file {} during rollback: {error}",
-                                entry.target_path.display()
-                            ),
-                        )
-                    })?;
-                }
-            }
+        };
+        if journal.committed {
+            continue;
         }
+
+        undo(&journal)?;
+        journal.committed = true;
+        persist_journal(&root, &journal)?;
     }
 
     Ok(())
+}
+
+fn undo(journal: &TransactionJournal) -> Result<(), YaswitchError> {
+    for entry in journal.entries.iter().rev() {
+        let target = &entry.target_path;
+        let Some(written) = &entry.written else {
+            continue;
+        };
+        match fs::read(target) {
+            Ok(current) if current == written.as_bytes() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(io_failed("reading", target)(error)),
+        }
+
+        match &entry.backup_path {
+            Some(backup) => fs::read(backup).and_then(|original| {
+                let permissions = fs::metadata(backup)?.permissions();
+                replace_file(target, &original, Some(permissions))
+            }),
+            None => fs::remove_file(target),
+        }
+        .map_err(io_failed("restoring", target))?;
+    }
+
+    Ok(())
+}
+
+/// Write a sibling temporary file, then rename it into place.
+fn replace_file(target: &Path, content: &[u8], permissions: Option<Permissions>) -> io::Result<()> {
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let tmp_path = target.with_file_name(format!(".{name}.yaswitch.tmp"));
+
+    match fs::remove_file(&tmp_path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    if permissions.is_some() {
+        // Never expose a private file's content, not even before the chmod.
+        options.mode(0o600);
+    }
+
+    let result = options.open(&tmp_path).and_then(|mut file| {
+        file.write_all(content)?;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        file.sync_all()?;
+        fs::rename(&tmp_path, target)
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    result
 }
 
 /// How long to wait for a concurrent apply to finish before giving up.
 ///
 /// yaswitch is driven from a keybinding, so tapping the cycle key faster than
 /// an apply completes is normal use. Failing the second press outright would
-/// silently drop it; waiting briefly serialises the presses instead. The window
-/// is short enough that a stale lock still surfaces quickly.
+/// silently drop it; waiting briefly serialises the presses instead.
 const LOCK_WAIT: Duration = Duration::from_millis(1500);
 const LOCK_POLL: Duration = Duration::from_millis(20);
 
-fn acquire_lock(lock_path: &Path) -> Result<(), YaswitchError> {
-    let deadline = SystemTime::now() + LOCK_WAIT;
+fn acquire_lock(lock_path: &Path) -> Result<File, YaswitchError> {
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)
+        .map_err(io_failed("opening", lock_path))?;
+    let deadline = Instant::now() + LOCK_WAIT;
 
     loop {
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(lock_path)
-        {
-            Ok(_) => return Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                if SystemTime::now() >= deadline {
-                    return Err(YaswitchError::new(
-                        ReasonCode::TransactionLockBusy,
-                        format!(
-                            "another apply transaction is still in progress after {}ms (lock: {})",
-                            LOCK_WAIT.as_millis(),
-                            lock_path.display()
-                        ),
-                    ));
-                }
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
                 std::thread::sleep(LOCK_POLL);
             }
-            Err(error) => {
+            Err(TryLockError::WouldBlock) => {
                 return Err(YaswitchError::new(
-                    ReasonCode::TransactionIoFailed,
+                    ReasonCode::TransactionLockBusy,
                     format!(
-                        "failed to create transaction lock {}: {error}",
+                        "another apply transaction is still in progress after {}ms (lock: {})",
+                        LOCK_WAIT.as_millis(),
                         lock_path.display()
                     ),
                 ));
+            }
+            Err(TryLockError::Error(error)) => {
+                return Err(io_failed("locking", lock_path)(error));
             }
         }
     }
 }
 
-fn persist_journal(path: &Path, journal: &TransactionJournal) -> Result<(), YaswitchError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| {
-            YaswitchError::new(
-                ReasonCode::TransactionIoFailed,
-                format!(
-                    "failed creating journal parent {}: {error}",
-                    parent.display()
-                ),
-            )
-        })?;
-    }
-
-    let content = serde_json::to_string_pretty(journal).map_err(|error| {
-        YaswitchError::new(
-            ReasonCode::TransactionIoFailed,
-            format!("failed serializing transaction journal: {error}"),
-        )
-    })?;
-
-    fs::write(path, content).map_err(|error| {
-        YaswitchError::new(
-            ReasonCode::TransactionIoFailed,
-            format!(
-                "failed writing transaction journal {}: {error}",
-                path.display()
-            ),
-        )
-    })
+fn persist_journal(root: &Path, journal: &TransactionJournal) -> Result<(), YaswitchError> {
+    let path = root.join("journal.json");
+    serde_json::to_vec_pretty(journal)
+        .map_err(io::Error::from)
+        .and_then(|content| replace_file(&path, &content, None))
+        .map_err(io_failed("writing", &path))
 }
 
-fn sanitize_path(path: &Path) -> String {
-    path.to_string_lossy()
-        .chars()
-        .map(|ch| match ch {
-            '/' | '\\' | ':' => '_',
-            _ => ch,
-        })
-        .collect()
+fn io_failed(action: &str, path: &Path) -> impl FnOnce(io::Error) -> YaswitchError {
+    let what = format!("failed {action} {}", path.display());
+    move |error| YaswitchError::new(ReasonCode::TransactionIoFailed, format!("{what}: {error}"))
 }
 
 fn unique_id() -> String {
@@ -379,42 +293,4 @@ fn unique_id() -> String {
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     format!("tx-{nanos}")
-}
-
-impl Transaction {
-    fn release_lock(&mut self) -> Result<(), YaswitchError> {
-        if self.lock_released {
-            return Ok(());
-        }
-
-        release_lock_file(&self.lock_path)?;
-        self.lock_released = true;
-        Ok(())
-    }
-}
-
-impl Drop for Transaction {
-    fn drop(&mut self) {
-        if self.lock_released {
-            return;
-        }
-        let _ = release_lock_file(&self.lock_path);
-        self.lock_released = true;
-    }
-}
-
-fn release_lock_file(lock_path: &Path) -> Result<(), YaswitchError> {
-    if !lock_path.exists() {
-        return Ok(());
-    }
-
-    fs::remove_file(lock_path).map_err(|error| {
-        YaswitchError::new(
-            ReasonCode::TransactionIoFailed,
-            format!(
-                "failed removing transaction lock {}: {error}",
-                lock_path.display()
-            ),
-        )
-    })
 }

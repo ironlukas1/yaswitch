@@ -30,11 +30,5 @@ pub mod palette {
 pub mod library;
 
 pub mod ui {
-    pub mod diagnostics;
     pub mod launcher;
-}
-
-#[must_use]
-pub const fn crate_name() -> &'static str {
-    "yaswitch"
 }

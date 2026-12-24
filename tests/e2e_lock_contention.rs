@@ -65,7 +65,8 @@ fn e2e_apply_lock_contention() {
 
     fs::create_dir_all(lock_path.parent().expect("lock path must have parent"))
         .expect("expected lock parent dir creation");
-    fs::write(&lock_path, "locked").expect("expected lock file creation");
+    let lock = fs::File::create(&lock_path).expect("expected lock file creation");
+    lock.lock().expect("expected to hold the lock");
 
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_yaswitch"))
         .args([
