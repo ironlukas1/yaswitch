@@ -11,6 +11,8 @@ SANDBOX_HOME="$SANDBOX/home"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$REPO_ROOT/target/release/yaswitch"
 
+MARKER=".yaswitch-sandbox"
+
 APPS=(kitty waybar rofi sway btop gtk-3.0 gtk-4.0)
 
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -24,6 +26,18 @@ build() {
     fi
 }
 
+# Deletes only what `init` created: anything without the marker is left alone,
+# so a mistyped YASWITCH_SANDBOX cannot take a real directory with it.
+remove_sandbox() {
+    [[ "$SANDBOX" == /* ]] || die "YASWITCH_SANDBOX must be an absolute path, got '$SANDBOX'"
+    [[ -e "$SANDBOX" || -L "$SANDBOX" ]] || return 0
+    [[ -d "$SANDBOX" && ! -L "$SANDBOX" ]] || die "$SANDBOX is not a plain directory"
+    rmdir -- "$SANDBOX" 2>/dev/null && return 0
+    [[ -f "$SANDBOX/$MARKER" ]] \
+        || die "$SANDBOX was not created by this script (no $MARKER); check it and remove it yourself"
+    rm -rf -- "$SANDBOX"
+}
+
 require_sandbox() {
     [[ -d "$SANDBOX_HOME" ]] || die "no sandbox at $SANDBOX_HOME - run '$0 init' first"
 }
@@ -31,8 +45,9 @@ require_sandbox() {
 cmd_init() {
     build
     log "seeding sandbox at $SANDBOX_HOME"
-    rm -rf "$SANDBOX"
+    remove_sandbox
     mkdir -p "$SANDBOX_HOME/.config"
+    touch "$SANDBOX/$MARKER"
 
     for app in "${APPS[@]}"; do
         if [[ -e "$HOME/.config/$app" ]]; then
@@ -107,10 +122,8 @@ seed_themes() {
         "#2d1b2e" "#3d2540" "#4f3054" "#644069" "#a98bab" "#f0d8f2" "#f8ecf9" "#ffffff" \
         "#ff5c8a" "#ff9e64" "#ffd75f" "#7ee787" "#56d4dd" "#7aa2f7" "#d183e8" "#9a5c7a"
 
-    for theme in "$themes"/*; do
-        [[ -d "$theme" ]] || continue
-        make_wallpaper "$theme/wallpaper.png" "$(basename "$theme")"
-    done
+    make_wallpaper "$themes/ink/wallpaper.png" "30,30,40"
+    make_wallpaper "$themes/pulp/wallpaper.png" "45,27,46"
 }
 
 write_theme() {
@@ -134,12 +147,10 @@ write_theme() {
     } > "$dir/theme.yaml"
 }
 
-# A flat PNG in the theme's own background colour, so the wallpaper visibly
-# changes on cycle without shipping binary fixtures.
+# A flat PNG in one "r,g,b" colour, so the wallpaper visibly changes on cycle
+# without shipping binary fixtures.
 make_wallpaper() {
-    local out="$1" flavour="$2"
-    local color="30,30,40"
-    [[ "$flavour" == "pulp" ]] && color="45,27,46"
+    local out="$1" color="$2"
 
     python3 - "$out" "$color" <<'PY'
 import struct, sys, zlib
@@ -344,7 +355,7 @@ cmd_logs() {
 
 cmd_reset() {
     log "removing $SANDBOX"
-    rm -rf "$SANDBOX"
+    remove_sandbox
 }
 
 # Sourcing the script exposes the functions without running a command, so the

@@ -1,46 +1,32 @@
-# Release Readiness Checklist (v1 non-GUI)
+# Release checklist
 
-This checklist is required before tagging a release.
+Run everything from the repository root.
 
-## Core verification
+## Automated
 
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --workspace --all-targets --all-features -- -D warnings`
-- [ ] `cargo build --workspace --all-features`
-- [ ] `cargo test --workspace --all-features`
-- [ ] `cargo run -- doctor`
+- [ ] `cargo test --locked --workspace --all-features`
+- [ ] `./scripts/desktop-test.sh /tmp/yaswitch-shots`, then look at the screenshots
 
-## Reliability verification
+CI runs the first three. The desktop test needs Sway, waybar and kitty, so it is
+run by hand.
 
-- [ ] `cargo test --test e2e_atomic_recovery -- --nocapture`
-- [ ] `cargo test --test e2e_lock_contention -- --nocapture`
-- [ ] `cargo test --test e2e_sandbox_isolation -- --nocapture`
-- [ ] `cargo test --test executor_rollback -- --nocapture`
-
-## Apply-path verification
-
-- [ ] `cargo test --test executor_apply -- --nocapture`
-- [ ] `cargo test --test cli_e2e -- --nocapture`
-- [ ] `cargo run -- apply --theme tests/fixtures/themes/valid-minimal --dry-run --json`
-
-## Real-session verification
-
-Run against a sandbox, never the live config, until the last step.
+## By hand, in the sandbox
 
 - [ ] `./scripts/sandbox.sh init`
-- [ ] `./scripts/sandbox.sh diff` — the diff matches what the templates intend
-- [ ] `sway --validate -c /tmp/yaswitch-sandbox/home/.config/sway/config`
-- [ ] `./scripts/sandbox.sh sway` — nested session renders every app themed
-- [ ] cycling inside the nested session changes every app
+- [ ] `./scripts/sandbox.sh diff` shows only the changes you expect
+- [ ] `./scripts/sandbox.sh sway`, then `Mod4+Shift+n` rethemes every app
+- [ ] `yaswitch pick`, run in kitty in that session, opens and applies a theme
+- [ ] Closing the picker with Escape changes nothing
 
-## Documentation and examples verification
+## Documentation
 
-- [ ] `cargo run -- validate-theme examples/themes/minimal`
-- [ ] `cargo test --test docs_consistency -- --nocapture`
+- [ ] The README app table matches `src/apps/registry.rs`
+- [ ] Every command in the README appears in `yaswitch --help`
 
-## Scope lock for this phase
+## Publish
 
-- [ ] Sway (and swayfx) is the only supported compositor.
-- [ ] The theme schema stays palette + wallpaper; no per-theme target lists.
-- [ ] Every app in the registry is documented with its reload behaviour.
-- [ ] No GUI-only code path is required for successful release checks.
+- [ ] `version` in `Cargo.toml` matches the tag
+- [ ] `cd packaging/arch && makepkg --printsrcinfo` succeeds
+- [ ] Push the tag `v<version>`; the release workflow builds and uploads the archive

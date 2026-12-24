@@ -144,6 +144,42 @@ fn cycle_advances_through_the_theme_directory() {
 }
 
 #[test]
+fn a_relative_theme_path_gives_sway_an_absolute_wallpaper() {
+    let home = SandboxHome::with_apps("cli-relative", &["sway"]);
+
+    expect_success(
+        &yaswitch(
+            &home,
+            &["apply", "--theme", "examples/themes/minimal", "--no-reload"],
+        ),
+        "apply",
+    );
+
+    let expected = format!(
+        "output * bg {}/examples/themes/minimal/wallpaper.png",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    assert!(home.read("sway/yaswitch.conf").contains(&expected));
+}
+
+#[test]
+fn cycle_continues_from_the_theme_apply_used() {
+    let home = SandboxHome::with_apps("cli-apply-cycle", &["kitty"]);
+    let themes = home.config_root().join("yaswitch/themes");
+    write_theme(&themes.join("alpha"), "Alpha", "#0A0A0A");
+    write_theme(&themes.join("beta"), "Beta", "#0B0B0B");
+
+    let alpha = format!("{}/", themes.join("alpha").display());
+    expect_success(
+        &yaswitch(&home, &["apply", "--theme", &alpha, "--no-reload"]),
+        "apply",
+    );
+    expect_success(&yaswitch(&home, &["cycle", "--no-reload"]), "cycle");
+
+    assert!(home.read("kitty/yaswitch.conf").contains("#0B0B0B"));
+}
+
+#[test]
 fn cycle_fails_cleanly_with_no_themes_installed() {
     let home = SandboxHome::with_apps("cli-cycle-empty", &["kitty"]);
     let output = yaswitch(&home, &["cycle", "--no-reload"]);

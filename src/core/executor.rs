@@ -263,8 +263,9 @@ fn replay_sway_directives(payload_path: &Path) -> bool {
     }
 
     directives.into_iter().all(|directive| {
+        // Quiet, because its JSON reply would land in our own `--json` output.
         Command::new("swaymsg")
-            .arg("--")
+            .args(["--quiet", "--"])
             .arg(directive)
             .status()
             .is_ok_and(|status| status.success())

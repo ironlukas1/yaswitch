@@ -1,57 +1,42 @@
-# Keyboard Shortcut Integration
+# Shortcut integration
 
-All shortcuts invoke the same CLI/core apply path:
+`yaswitch install-shortcut` writes
+`~/.config/yaswitch/shortcuts/sway-cycle.conf`, which contains:
 
-```bash
-yaswitch apply --theme ~/.config/yaswitch/themes/<theme> --json
+```conf
+bindsym Mod1+Tab exec yaswitch pick
 ```
 
-## Sway
+It does not edit your Sway config; you add the include line yourself
+([setup](../shortcuts.md)). Running it again overwrites the generated file, so
+put your own bindings in your Sway config.
 
-Install helper file:
+## Other bindings
 
-```bash
-yaswitch install-shortcut
+```conf
+# next theme, without a picker
+bindsym $mod+Shift+n exec yaswitch cycle
+
+# one specific theme
+bindsym $mod+Shift+m exec yaswitch apply --theme ~/.config/yaswitch/themes/minimal
 ```
 
-Then include the generated file in your sway config:
+## The picker
 
-```ini
-include ~/.config/yaswitch/shortcuts/sway-cycle.conf
-```
+`yaswitch pick` opens a Quickshell overlay. Without Quickshell it uses fuzzel,
+then rofi. Closing it without choosing changes nothing.
 
-Generated cycle binding (Right Alt + Tab):
+If nothing opens:
 
-```ini
-bindsym Mod1+Tab exec yaswitch cycle
-```
+1. Run `yaswitch pick` in a terminal and read the error.
+2. Run `yaswitch list`. If it is empty, run `yaswitch install-themes`.
+3. If it works in a terminal but not from the key, Sway cannot find the binary.
+   Use its full path in the binding.
 
-Bind a specific theme:
+## What updates live
 
-```ini
-bindsym $mod+Shift+t exec yaswitch apply --theme ~/.config/yaswitch/themes/minimal
-```
+kitty, waybar and Sway change immediately. The other apps show the theme the
+next time they start; the README lists each one.
 
-## Reload behaviour
-
-A shortcut-triggered apply reloads what it can and reports the rest:
-
-- kitty and waybar are signalled and update in place.
-- sway is reloaded over `$SWAYSOCK`.
-- rofi picks up the new theme on its next launch.
-- btop and GTK apps need a restart; the report carries
-  `SKIP_RELOAD_UNSUPPORTED` with a note rather than failing.
-
-A reload that fails is reported as `RELOAD_FAILED` on that action only. The
-apply itself still succeeds, because the config files on disk are already
-correct.
-
-## Testing a binding safely
-
-Point the same command at a sandbox before wiring it to a key:
-
-```bash
-yaswitch apply --theme <path> --root /tmp/yaswitch-sandbox/home --dry-run --diff
-```
-
-See `docs/testing.md`.
+If a reload fails, the report marks that app `RELOAD_FAILED`. Its config is
+already correct, so restarting the app is enough.

@@ -1,6 +1,6 @@
 #![deny(unsafe_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use yaswitch::apps::registry;
@@ -179,7 +179,13 @@ fn cmd_apply(args: &[String]) -> Result<(), YaswitchError> {
     })?;
 
     let paths = runtime_paths_for(&flags)?;
-    let options = planner_options(&flags, &paths, theme_dir);
+    // Sway needs an absolute wallpaper path, and the saved state is compared as
+    // text, so also drop any trailing slash by rebuilding from components.
+    let theme_dir: PathBuf = std::path::absolute(&theme_dir)
+        .unwrap_or_else(|_| PathBuf::from(&theme_dir))
+        .components()
+        .collect();
+    let options = planner_options(&flags, &paths, theme_dir.to_string_lossy().to_string());
     let plan = build_preflight_plan(&options)?;
 
     if flags.diff {
@@ -190,6 +196,13 @@ fn cmd_apply(args: &[String]) -> Result<(), YaswitchError> {
     }
 
     let report = execute_plan(&plan, &options, &paths.state_dir, &paths.allowed_roots())?;
+
+    if !flags.dry_run {
+        write_cycle_state(
+            &paths.state_dir.join("cycle_state.json"),
+            Path::new(&options.theme_dir),
+        )?;
+    }
 
     if flags.json {
         println!("{}", report_to_json(&report)?);
