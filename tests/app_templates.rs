@@ -14,6 +14,7 @@ use yaswitch::core::executor::{commit_writes, execute_plan, plan_bootstrap_write
 use yaswitch::core::planner::{ActionType, PlannerOptions, build_preflight_plan};
 use yaswitch::core::template_engine::render_template;
 use yaswitch::core::theme_spec::load_theme_spec_from_dir;
+use yaswitch::library::STARTER_THEMES;
 
 /// Configs as users have them: colours of their own, and a last section or
 /// rule that an appended include must not end up inside.
@@ -260,4 +261,78 @@ fn neovim_loads_the_colorscheme_after_the_users_own() {
     if let Some(output) = run(&home, "nvim", &args) {
         assert_eq!(text(&output), format!("yaswitchlight{}", 0xef_f1f5));
     }
+}
+
+#[test]
+fn bootstrap_wires_btop_before_it_has_written_a_config() {
+    for config in [None, Some("vim_keys = True")] {
+        let home = SandboxHome::new("btop-no-key");
+        let btop = home.config_root().join("btop");
+        fs::create_dir_all(&btop).unwrap();
+        if let Some(config) = config {
+            fs::write(btop.join("btop.conf"), config).unwrap();
+        }
+        let options = options_for(&home, &theme_fixture("valid-minimal"));
+        let writes = plan_bootstrap_writes(&options).unwrap();
+        let conf = &writes
+            .iter()
+            .find(|w| w.path.ends_with("btop.conf"))
+            .unwrap();
+        let expected = format!(
+            "color_theme = \"{}\"\n",
+            btop.join("themes/yaswitch.theme").display()
+        );
+        let kept = config.map(|c| format!("{c}\n")).unwrap_or_default();
+        assert_eq!(conf.after, format!("{kept}{expected}"));
+    }
+}
+
+fn contrast(a: &str, b: &str) -> f64 {
+    let luminance = |hex: &str| {
+        let value = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap();
+        [(16, 0.2126), (8, 0.7152), (0, 0.0722)]
+            .iter()
+            .map(|(shift, weight)| {
+                let v = f64::from(value >> shift & 0xff) / 255.0;
+                weight
+                    * if v <= 0.04045 {
+                        v / 12.92
+                    } else {
+                        ((v + 0.055) / 1.055).powf(2.4)
+                    }
+            })
+            .sum::<f64>()
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn starter_themes_stay_readable_in_every_state() {
+    // Text key, background key, lowest contrast allowed.
+    let pairs = [
+        ("base05", "base00", 7.0),
+        ("base05", "base01", 6.0),
+        ("base05", "base02", 4.5),
+        ("bright", "base00", 4.5),
+        ("base00", "base0D", 4.3),
+        ("on_base08", "base08", 3.3),
+        ("on_base0A", "base0A", 3.0),
+        ("dim", "base00", 3.45),
+        ("dim", "base01", 2.8),
+    ];
+    let mut problems = Vec::new();
+    for theme in STARTER_THEMES {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("themes")
+            .join(theme.slug);
+        let context = load_theme_spec_from_dir(dir).unwrap().palette.context();
+        for (text, background, least) in pairs {
+            let ratio = contrast(&context[text], &context[background]);
+            if ratio < least {
+                problems.push(format!("{}: {text} on {background} {ratio:.2}", theme.slug));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

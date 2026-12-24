@@ -13,7 +13,8 @@ use crate::core::planner::{ActionType, PlannerOptions, PreflightPlan, selected_a
 use crate::core::report::{ApplyReport, build_report_from_plan};
 use crate::core::result::{ReasonCode, YaswitchError};
 use crate::core::template_engine::{
-    CommentStyle, has_managed_block, inject_managed_block, render_template, set_config_key,
+    CommentStyle, has_managed_block, inject_managed_block, read_config_key, render_template,
+    set_config_key,
 };
 use crate::core::theme_spec::load_theme_spec_from_dir;
 use crate::core::transaction::Transaction;
@@ -163,6 +164,15 @@ fn bootstrap_content(
             } else {
                 inject_managed_block(before, &text, true, comment)
             }
+        }
+        // The app may not have written its config yet, or not this key.
+        Bootstrap::SetKey { key, .. } if read_config_key(before, key).is_none() => {
+            let gap = if before.is_empty() || before.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
+            Ok(format!("{before}{gap}{key} = {text}\n"))
         }
         Bootstrap::SetKey { key, .. } => set_config_key(before, key, &text),
     }

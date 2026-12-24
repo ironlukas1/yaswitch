@@ -18,7 +18,7 @@ put your own bindings in your Sway config.
 bindsym $mod+Shift+n exec yaswitch cycle
 
 # one specific theme
-bindsym $mod+Shift+m exec yaswitch apply --theme ~/.config/yaswitch/themes/minimal
+bindsym $mod+Shift+m exec yaswitch apply --theme ~/.config/yaswitch/themes/nord
 ```
 
 ## The picker
@@ -35,8 +35,8 @@ If nothing opens:
 
 ## What updates live
 
-kitty, waybar and Sway change immediately. The other apps show the theme the
-next time they start; the README lists each one.
+kitty, waybar, Sway, btop, ghostty and neovim change immediately. rofi, fuzzel
+and GTK apps show the theme the next time they start.
 
 If a reload fails, the report marks that app `RELOAD_FAILED`. Its config is
 already correct, so restarting the app is enough.

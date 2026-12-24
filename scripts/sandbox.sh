@@ -254,7 +254,8 @@ cmd_doctor() {
 cmd_diff() {
     require_sandbox
     build
-    local theme="${1:-$SANDBOX_HOME/.config/yaswitch/themes/ink}"
+    # `init` already applied ink, so that one would show nothing.
+    local theme="${1:-$SANDBOX_HOME/.config/yaswitch/themes/pulp}"
     "$BIN" apply --theme "$theme" --root "$SANDBOX_HOME" --dry-run --diff
 }
 

@@ -31,7 +31,7 @@
 @define-color theme_unfocused_selected_fg_color {{base00}};
 
 @define-color insensitive_bg_color {{base01}};
-@define-color insensitive_fg_color {{base03}};
+@define-color insensitive_fg_color {{dim}};
 @define-color insensitive_base_color {{base00}};
 
 @define-color borders {{base02}};
@@ -96,7 +96,7 @@ menuitem {
 
 button,
 button:backdrop {
-    background-color: alpha({{base05}}, 0.1);
+    background-color: mix({{base00}}, {{base05}}, 0.1);
     background-image: none;
     border-color: {{base03}};
     color: {{base05}};
@@ -107,10 +107,11 @@ button.flat,
 headerbar button {
     background-color: transparent;
     border-color: transparent;
+    color: inherit;
 }
 
 button:hover {
-    background-color: alpha({{base05}}, 0.2);
+    background-color: mix({{base00}}, {{base05}}, 0.2);
     color: {{base05}};
 }
 
@@ -132,10 +133,16 @@ textview text selection {
     color: {{base00}};
 }
 
+/* Full themes colour these directly, which would beat the colour of the row. */
+row:selected label,
+row:selected image {
+    color: {{base00}};
+}
+
 button.destructive-action {
     background-color: {{base08}};
     background-image: none;
-    color: {{base00}};
+    color: {{on_base08}};
 }
 
 tooltip {
