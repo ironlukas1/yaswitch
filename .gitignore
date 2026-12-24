@@ -25,3 +25,7 @@
 # OS noise
 .DS_Store
 Thumbs.db
+
+# Agent scratch space
+/.sisyphus/
+/.claude/
