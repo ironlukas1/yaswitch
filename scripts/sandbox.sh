@@ -46,6 +46,8 @@ cmd_init() {
     build
     log "seeding sandbox at $SANDBOX_HOME"
     remove_sandbox
+    # Private: the copies would otherwise be readable outside your home.
+    mkdir -p -m 700 "$SANDBOX"
     mkdir -p "$SANDBOX_HOME/.config"
     touch "$SANDBOX/$MARKER"
 
@@ -276,10 +278,17 @@ cmd_cycle() {
 # `dbus-run-session` is not optional: GTK apps claim a well-known name on the
 # session bus, and your real waybar already owns `fr.arouillard.waybar`. Sharing
 # the bus makes the nested waybar a secondary instance that aborts on reload.
+#
+# XDG_RUNTIME_DIR is private too: `systemctl --user` finds your user manager
+# through it, so an exec line in the copied config could repoint your real
+# session's environment. An absolute WAYLAND_DISPLAY still finds your compositor.
 run_nested_session() {
     local backend="$1" debug="$2"
     local log_file="$SANDBOX/logs/session-$(date +%H%M%S).log"
     mkdir -p "$SANDBOX/logs"
+    mkdir -p -m 700 "$SANDBOX/run"
+    local display="${WAYLAND_DISPLAY:-}"
+    [[ -z "$display" || "$display" == /* ]] || display="${XDG_RUNTIME_DIR:-}/$display"
     ln -sfn "$log_file" "$SANDBOX/logs/latest.log"
 
     local sway_args=(-c "$SANDBOX_HOME/.config/sway/config.nested")
@@ -298,7 +307,8 @@ run_nested_session() {
     } > "$log_file"
 
     env -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
-        -u DBUS_SESSION_BUS_ADDRESS \
+        -u DBUS_SESSION_BUS_ADDRESS -u SWAYSOCK \
+        XDG_RUNTIME_DIR="$SANDBOX/run" WAYLAND_DISPLAY="$display" \
         HOME="$SANDBOX_HOME" \
         WLR_BACKENDS="$backend" \
         WLR_LIBINPUT_NO_DEVICES=1 \

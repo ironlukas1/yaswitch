@@ -26,7 +26,6 @@ pub enum ReasonCode {
     DoctorOutputFailed,
     ThemeCycleNoThemes,
     ThemeCycleStateIoFailed,
-    ShortcutInstallFailed,
     TransactionLockBusy,
     ReloadFailed,
 }
@@ -59,7 +58,6 @@ impl ReasonCode {
             Self::DoctorOutputFailed => "DOCTOR_OUTPUT_FAILED",
             Self::ThemeCycleNoThemes => "THEME_CYCLE_NO_THEMES",
             Self::ThemeCycleStateIoFailed => "THEME_CYCLE_STATE_IO_FAILED",
-            Self::ShortcutInstallFailed => "SHORTCUT_INSTALL_FAILED",
             Self::TransactionLockBusy => "TRANSACTION_LOCK_BUSY",
             Self::ReloadFailed => "RELOAD_FAILED",
         }

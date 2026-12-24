@@ -51,17 +51,9 @@ pub fn active_theme_index(state_file: &Path, themes: &[PathBuf]) -> Option<usize
     })
 }
 
-pub fn write_cycle_state(state_file: &Path, selected_theme: &Path) -> Result<(), YaswitchError> {
-    if let Some(parent) = state_file.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            YaswitchError::new(
-                ReasonCode::ThemeCycleStateIoFailed,
-                format!("failed creating {}: {error}", parent.display()),
-            )
-        })?;
-    }
-
-    let payload = serde_json::to_string_pretty(&CycleState {
+/// Content of the state file that names `selected_theme` as the active one.
+pub fn cycle_state_json(selected_theme: &Path) -> Result<String, YaswitchError> {
+    serde_json::to_string_pretty(&CycleState {
         last_theme: selected_theme.to_string_lossy().to_string(),
     })
     .map_err(|error| {
@@ -69,37 +61,10 @@ pub fn write_cycle_state(state_file: &Path, selected_theme: &Path) -> Result<(),
             ReasonCode::ThemeCycleStateIoFailed,
             format!("failed serializing cycle state: {error}"),
         )
-    })?;
-
-    std::fs::write(state_file, payload).map_err(|error| {
-        YaswitchError::new(
-            ReasonCode::ThemeCycleStateIoFailed,
-            format!("failed writing {}: {error}", state_file.display()),
-        )
     })
 }
 
-pub fn install_cycle_shortcut(config_dir: &Path) -> Result<PathBuf, YaswitchError> {
-    let shortcut_dir = config_dir.join("shortcuts");
-    std::fs::create_dir_all(&shortcut_dir).map_err(|error| {
-        YaswitchError::new(
-            ReasonCode::ShortcutInstallFailed,
-            format!("failed creating {}: {error}", shortcut_dir.display()),
-        )
-    })?;
-
-    let file = shortcut_dir.join("sway-cycle.conf");
-    let content = r#"# yaswitch generated shortcut
+pub const CYCLE_SHORTCUT: &str = r#"# yaswitch generated shortcut
 # Include this from your sway config: include ~/.config/yaswitch/shortcuts/sway-cycle.conf
 bindsym Mod1+Tab exec yaswitch pick
 "#;
-
-    std::fs::write(&file, content).map_err(|error| {
-        YaswitchError::new(
-            ReasonCode::ShortcutInstallFailed,
-            format!("failed writing {}: {error}", file.display()),
-        )
-    })?;
-
-    Ok(file)
-}

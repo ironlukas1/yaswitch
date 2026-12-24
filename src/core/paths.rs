@@ -119,7 +119,12 @@ pub fn resolve_runtime_paths_with_root(root: Option<&Path>) -> Result<RuntimePat
 
     if let Some(root) = root {
         let real_root = resolve_symlinks(&normalize_absolute(root)?)?;
-        for dir in paths.allowed_roots() {
+        let own_dirs = [
+            paths.config_dir.join("themes"),
+            paths.state_dir.join("locks"),
+            paths.state_dir.join("transactions"),
+        ];
+        for dir in paths.allowed_roots().into_iter().chain(own_dirs) {
             let real_dir = resolve_symlinks(&normalize_absolute(&dir)?)?;
             if !real_dir.starts_with(&real_root) {
                 return Err(YaswitchError::new(
@@ -212,8 +217,10 @@ fn follow_links(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
+/// Empty and relative values count as unset, as the XDG specification asks.
 fn resolve_xdg_base(explicit: Option<&Path>, home: &Path, fallback_suffix: &str) -> PathBuf {
     explicit
+        .filter(|path| path.is_absolute())
         .map(Path::to_path_buf)
         .unwrap_or_else(|| home.join(fallback_suffix))
 }
