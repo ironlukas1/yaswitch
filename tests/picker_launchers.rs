@@ -167,6 +167,11 @@ fn menus_print_an_index_and_fuzzel_gets_only_icons_it_can_draw() {
             jpg.replace("First", "Second").replace("#111111", "#222222"),
         )
         .expect("expected theme write");
+        fs::rename(
+            second.with_file_name("wallpaper.png"),
+            second.with_file_name("wallpaper.jpg"),
+        )
+        .expect("expected wallpaper rename");
 
         let output = pick(
             &home,
