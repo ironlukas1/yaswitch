@@ -303,7 +303,12 @@ fn cmd_list(args: &[String]) -> Result<(), YaswitchError> {
 }
 
 fn cmd_pick(args: &[String]) -> Result<(), YaswitchError> {
-    run_pick(args).inspect_err(|error| notify("Theme switch failed", &error.to_string()))
+    run_pick(args).inspect_err(|error| {
+        // A sandboxed run must not reach the real desktop.
+        if !args.iter().any(|arg| arg == "--root") {
+            notify("Theme switch failed", &error.to_string());
+        }
+    })
 }
 
 fn run_pick(args: &[String]) -> Result<(), YaswitchError> {
@@ -359,7 +364,7 @@ fn run_pick(args: &[String]) -> Result<(), YaswitchError> {
             unwired.join(", ")
         ));
     }
-    if !problems.is_empty() {
+    if !problems.is_empty() && paths.sandbox_root.is_none() {
         notify(
             &format!("{} is only partly applied", theme.name),
             &problems.join("\n"),

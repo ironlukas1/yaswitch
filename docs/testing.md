@@ -104,8 +104,8 @@ So the session runs under `dbus-run-session`, giving it a private bus. This is
 also why notification errors (`org.freedesktop.DBus.Error.ServiceUnknown`)
 disappear.
 
-Because the nested session owns its own `$SWAYSOCK`, `swaymsg reload` inside it
-cannot reach your real session.
+The nested session has its own `$SWAYSOCK`, so `swaymsg` inside it cannot reach
+your real session.
 
 `./scripts/sandbox.sh headless` runs the same session with no window, for
 scripted checks.
@@ -138,8 +138,8 @@ config, so replaying a variable would apply the previous theme's colours.
 ### Holding the cycle key
 
 Each key press spawns a `yaswitch cycle` process. If one arrives while another
-is mid-apply, it waits up to 1.5s for the apply lock rather than failing, so
-rapid presses queue instead of being silently dropped.
+is still applying or reloading apps, it waits up to 10s for its turn, so rapid
+presses queue instead of being silently dropped.
 
 ### How reloads stay inside the sandbox
 
@@ -148,8 +148,8 @@ name **and** `$HOME`, and signals only processes belonging to the run's home. A
 sandboxed cycle reloads the nested waybar and leaves your real one alone;
 `tests/reload_isolation.rs` asserts exactly that.
 
-Sway needs no filter: its commands go through `$SWAYSOCK`, which the nested
-session owns.
+Sway commands go through `$SWAYSOCK`, and only if the sway behind it runs with
+the same `$HOME`.
 
 ## Going live
 
@@ -175,7 +175,7 @@ shows exactly what yaswitch changed, and `git checkout --` undoes it.
 | btop | `SIGUSR2` | `color_theme` is repointed at the generated theme. |
 | ghostty | `SIGUSR2` | Applies to running windows immediately. |
 | neovim | `SIGUSR1` | Needs the `yaswitch` colorscheme to be active. |
-| gtk-3 / gtk-4 | restart | Best effort — see below. |
+| gtk-3 / gtk-4 | restart | Best effort — see below. gtk-4 also sets the light/dark preference live. |
 
 **GTK theming does not reach Qt apps.** Dolphin, Kate, Ark and the rest of KDE
 read `kdeglobals`, not `gtk.css`, so no amount of GTK work will recolour them.

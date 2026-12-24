@@ -617,3 +617,42 @@ fn reinstalling_the_shortcut_keeps_a_backup_of_an_edited_one() {
         });
     assert!(kept);
 }
+
+#[test]
+fn a_cycle_waits_for_a_slow_reload_of_the_previous_one() {
+    let home = SandboxHome::with_apps("cycle-slow", &["sway"]);
+    for name in ["a", "b", "c"] {
+        write_theme(&themes_dir(&home).join(name), name, "#101010");
+    }
+    let bin = home.root.join("bin");
+    fs::create_dir_all(&bin).expect("expected bin dir");
+    let swaymsg = bin.join("swaymsg");
+    fs::write(&swaymsg, "#!/bin/sh\nexec /usr/bin/env sleep 3\n").expect("expected stub");
+    fs::set_permissions(&swaymsg, fs::Permissions::from_mode(0o755)).expect("expected chmod");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").expect("expected PATH")
+    );
+
+    let start = || {
+        Command::new(env!("CARGO_BIN_EXE_yaswitch"))
+            .args(["cycle", "--only", "sway"])
+            .env("HOME", &home.root)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_CACHE_HOME")
+            .env("PATH", &path)
+            .env("SWAYSOCK", home.root.join("stub.sock"))
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("expected yaswitch to start")
+    };
+    let mut first = start();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let mut second = start();
+
+    assert!(first.wait().expect("expected exit").success());
+    assert!(second.wait().expect("expected exit").success());
+    assert_eq!(active_themes(&home), ["b"]);
+}

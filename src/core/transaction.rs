@@ -44,7 +44,7 @@ impl Transaction {
     /// Take the apply lock, undo whatever an interrupted run left half done,
     /// and start a new transaction.
     pub fn begin(state_root: &Path) -> Result<Self, YaswitchError> {
-        let lock = acquire_lock(state_root, "apply.lock")?;
+        let lock = acquire_lock(state_root, "apply.lock", LOCK_WAIT)?;
 
         let transactions = state_root.join("transactions");
         fs::create_dir_all(&transactions).map_err(io_failed("creating", &transactions))?;
@@ -259,13 +259,17 @@ fn replace_file(target: &Path, content: &[u8], permissions: Option<Permissions>)
 const LOCK_WAIT: Duration = Duration::from_millis(1500);
 const LOCK_POLL: Duration = Duration::from_millis(20);
 
+/// A cycle holds its lock while apps reload, and each reload may use up its own
+/// timeout, so the next press has to outwait more than a plain apply.
+const CYCLE_LOCK_WAIT: Duration = Duration::from_secs(10);
+
 /// Held by a cycle from reading the active theme until it is done, so that
 /// presses in quick succession each advance one theme.
 pub fn lock_cycle(state_root: &Path) -> Result<File, YaswitchError> {
-    acquire_lock(state_root, "cycle.lock")
+    acquire_lock(state_root, "cycle.lock", CYCLE_LOCK_WAIT)
 }
 
-fn acquire_lock(state_root: &Path, name: &str) -> Result<File, YaswitchError> {
+fn acquire_lock(state_root: &Path, name: &str, wait: Duration) -> Result<File, YaswitchError> {
     let lock_root = state_root.join("locks");
     fs::create_dir_all(&lock_root).map_err(io_failed("creating", &lock_root))?;
     let lock_path = &lock_root.join(name);
@@ -275,7 +279,7 @@ fn acquire_lock(state_root: &Path, name: &str) -> Result<File, YaswitchError> {
         .truncate(false)
         .open(lock_path)
         .map_err(io_failed("opening", lock_path))?;
-    let deadline = Instant::now() + LOCK_WAIT;
+    let deadline = Instant::now() + wait;
 
     loop {
         match file.try_lock() {
@@ -288,7 +292,7 @@ fn acquire_lock(state_root: &Path, name: &str) -> Result<File, YaswitchError> {
                     ReasonCode::TransactionLockBusy,
                     format!(
                         "another apply transaction is still in progress after {}ms (lock: {})",
-                        LOCK_WAIT.as_millis(),
+                        wait.as_millis(),
                         lock_path.display()
                     ),
                 ));

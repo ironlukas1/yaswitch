@@ -119,12 +119,17 @@ pub fn resolve_runtime_paths_with_root(root: Option<&Path>) -> Result<RuntimePat
 
     if let Some(root) = root {
         let real_root = resolve_symlinks(&normalize_absolute(root)?)?;
-        let own_dirs = [
+        let picker = paths.cache_dir.join("picker");
+        let own_paths = [
             paths.config_dir.join("themes"),
             paths.state_dir.join("locks"),
             paths.state_dir.join("transactions"),
+            picker.join("lock"),
+            picker.join("picker.qml"),
+            picker.join("themes.json"),
+            picker.join("result"),
         ];
-        for dir in paths.allowed_roots().into_iter().chain(own_dirs) {
+        for dir in paths.allowed_roots().into_iter().chain(own_paths) {
             let real_dir = resolve_symlinks(&normalize_absolute(&dir)?)?;
             if !real_dir.starts_with(&real_root) {
                 return Err(YaswitchError::new(

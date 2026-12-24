@@ -42,7 +42,8 @@ If nothing opens:
 ## What updates live
 
 kitty, waybar, Sway, btop, ghostty and neovim change immediately. rofi, fuzzel
-and GTK apps show the theme the next time they start.
+and GTK apps show the theme the next time they start, though the desktop's
+light/dark preference switches at once.
 
 If a reload fails, the report marks that app `RELOAD_FAILED`. Its config is
 already correct, so restarting the app is enough.

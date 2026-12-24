@@ -36,9 +36,12 @@ fn pick(home: &SandboxHome, stubs: &[(&str, &str)], args: &[&str]) -> Output {
     }
 
     Command::new(env!("CARGO_BIN_EXE_yaswitch"))
-        .args(["pick", "--no-reload", "--root"])
-        .arg(&home.root)
+        .args(["pick", "--no-reload"])
         .args(args)
+        .env("HOME", &home.root)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("XDG_CACHE_HOME")
         .env("PATH", &bin)
         .env("LOG", home.root.join("log"))
         .env_remove("SWAYSOCK")
@@ -284,4 +287,70 @@ fn missing_and_unknown_launchers_are_errors() {
 
     let output = pick(&home, &[], &["--launcher", "dmenu"]);
     assert!(stderr(&output).contains("unknown launcher 'dmenu'"));
+}
+
+#[test]
+fn a_sandboxed_pick_sends_no_desktop_notification() {
+    let home = home_with_themes("pick-quiet");
+    let root = home.root.to_string_lossy().to_string();
+    let notifier = ("notify-send", r#"echo sent > "$LOG""#);
+
+    let output = pick(
+        &home,
+        &[("rofi", "echo boom >&2; exit 1"), notifier],
+        &["--launcher", "rofi", "--root", &root],
+    );
+    assert_eq!(output.status.code(), Some(1));
+
+    // Picks a theme while no app is wired up, which is also worth a notice.
+    let output = pick(
+        &home,
+        &[("rofi", "echo 1"), notifier],
+        &["--launcher", "rofi", "--root", &root],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(log(&home), "");
+}
+
+#[test]
+fn a_sandboxed_pick_refuses_picker_files_that_link_outside() {
+    for link in ["", "lock", "picker.qml", "themes.json", "result"] {
+        let home = home_with_themes("pick-escape");
+        let outside = SandboxHome::with_apps("pick-outside", &[]);
+        let target = outside.root.join("target");
+        let cache = home.root.join(".cache/yaswitch");
+        if link.is_empty() {
+            fs::create_dir_all(&cache).expect("expected cache dir");
+            fs::create_dir(&target).expect("expected outside dir");
+            std::os::unix::fs::symlink(&target, cache.join("picker")).expect("expected link");
+        } else {
+            fs::create_dir_all(cache.join("picker")).expect("expected picker dir");
+            fs::write(&target, "original").expect("expected outside file");
+            std::os::unix::fs::symlink(&target, cache.join("picker").join(link))
+                .expect("expected link");
+        }
+
+        let root = home.root.to_string_lossy().to_string();
+        let output = pick(
+            &home,
+            &[(
+                "quickshell",
+                r#"printf cancel > "$YASWITCH_PICKER_DIR/result""#,
+            )],
+            &["--root", &root],
+        );
+
+        assert!(!output.status.success(), "'{link}' was followed");
+        assert!(stderr(&output).contains("PATH_OUTSIDE_ALLOWED_ROOT"));
+        if link.is_empty() {
+            assert_eq!(fs::read_dir(&target).expect("expected dir").count(), 0);
+        } else {
+            assert_eq!(
+                fs::read_to_string(&target).expect("expected file"),
+                "original"
+            );
+        }
+    }
 }
