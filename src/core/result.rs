@@ -56,6 +56,8 @@ pub enum ReasonCode {
     ShortcutUnsupportedCompositor,
     SkipRestartPolicy,
     TransactionLockBusy,
+    ReloadFailed,
+    BootstrapRequired,
 }
 
 impl ReasonCode {
@@ -95,6 +97,8 @@ impl ReasonCode {
             Self::ShortcutUnsupportedCompositor => "SHORTCUT_UNSUPPORTED_COMPOSITOR",
             Self::SkipRestartPolicy => "SKIP_RESTART_POLICY",
             Self::TransactionLockBusy => "TRANSACTION_LOCK_BUSY",
+            Self::ReloadFailed => "RELOAD_FAILED",
+            Self::BootstrapRequired => "BOOTSTRAP_REQUIRED",
         }
     }
 
@@ -133,6 +137,8 @@ impl ReasonCode {
             | Self::ShortcutUnsupportedCompositor
             | Self::TransactionLockBusy => ErrorCategory::Runtime,
             Self::SkipRestartPolicy => ErrorCategory::Compatibility,
+            Self::ReloadFailed => ErrorCategory::Runtime,
+            Self::BootstrapRequired => ErrorCategory::Validation,
         }
     }
 }

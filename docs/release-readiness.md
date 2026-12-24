@@ -8,24 +8,30 @@ This checklist is required before tagging a release.
 - [ ] `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - [ ] `cargo build --workspace --all-features`
 - [ ] `cargo test --workspace --all-features`
-- [ ] `./yaswitch doctor --json`
+- [ ] `cargo run -- doctor`
 
 ## Reliability verification
 
 - [ ] `cargo test --test e2e_atomic_recovery -- --nocapture`
 - [ ] `cargo test --test e2e_lock_contention -- --nocapture`
-- [ ] `cargo test --test e2e_gui_cli_parity -- --nocapture`
+- [ ] `cargo test --test e2e_sandbox_isolation -- --nocapture`
+- [ ] `cargo test --test executor_rollback -- --nocapture`
 
-## Compatibility verification
+## Apply-path verification
 
-- [ ] `cargo test --test compositor_compat_matrix -- --nocapture`
-- [ ] `cargo test --test compositor_tier2_safe_skip -- --nocapture`
-- [ ] `cargo run -- apply --theme tests/fixtures/themes/valid-minimal --compositor dwl --json`
-
-## Structured reporting verification
-
+- [ ] `cargo test --test executor_apply -- --nocapture`
+- [ ] `cargo test --test cli_e2e -- --nocapture`
 - [ ] `cargo run -- apply --theme tests/fixtures/themes/valid-minimal --dry-run --json`
-- [ ] `cargo run -- apply --theme tests/fixtures/themes/valid-vscode --target vscode --dry-run --json`
+
+## Real-session verification
+
+Run against a sandbox, never the live config, until the last step.
+
+- [ ] `./scripts/sandbox.sh init`
+- [ ] `./scripts/sandbox.sh diff` — the diff matches what the templates intend
+- [ ] `sway --validate -c /tmp/yaswitch-sandbox/home/.config/sway/config`
+- [ ] `./scripts/sandbox.sh sway` — nested session renders every app themed
+- [ ] cycling inside the nested session changes every app
 
 ## Documentation and examples verification
 
@@ -34,6 +40,7 @@ This checklist is required before tagging a release.
 
 ## Scope lock for this phase
 
-- [ ] Wayland-only support remains explicit.
-- [ ] Tier-1 full support and Tier-2 safe-skip behavior are accurately documented.
+- [ ] Sway (and swayfx) is the only supported compositor.
+- [ ] The theme schema stays palette + wallpaper; no per-theme target lists.
+- [ ] Every app in the registry is documented with its reload behaviour.
 - [ ] No GUI-only code path is required for successful release checks.

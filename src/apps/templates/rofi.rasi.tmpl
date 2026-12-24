@@ -1,0 +1,98 @@
+/* Managed by yaswitch. Regenerated on every apply; edits here are lost. */
+
+* {
+    base00: {{base00}};
+    base01: {{base01}};
+    base02: {{base02}};
+    base03: {{base03}};
+    base04: {{base04}};
+    base05: {{base05}};
+    base06: {{base06}};
+    base07: {{base07}};
+    base08: {{base08}};
+    base09: {{base09}};
+    base0A: {{base0A}};
+    base0B: {{base0B}};
+    base0C: {{base0C}};
+    base0D: {{base0D}};
+    base0E: {{base0E}};
+    base0F: {{base0F}};
+
+    background:      @base00;
+    background-alt:  @base01;
+    foreground:      @base05;
+    selected:        @base0D;
+    active:          @base0B;
+    urgent:          @base08;
+
+    background-color: transparent;
+    text-color:       @foreground;
+}
+
+window {
+    background-color: @background;
+    border:           2px;
+    border-color:     @selected;
+}
+
+mainbox {
+    background-color: @background;
+}
+
+inputbar {
+    background-color: @background-alt;
+    text-color:       @foreground;
+    children:         [ prompt, entry ];
+}
+
+prompt {
+    background-color: @selected;
+    text-color:       @background;
+}
+
+entry {
+    background-color: @background-alt;
+    text-color:       @foreground;
+}
+
+listview {
+    background-color: @background;
+}
+
+element {
+    background-color: @background;
+    text-color:       @foreground;
+}
+
+element selected {
+    background-color: @selected;
+    text-color:       @background;
+}
+
+element urgent {
+    background-color: @urgent;
+    text-color:       @background;
+}
+
+element active {
+    background-color: @active;
+    text-color:       @background;
+}
+
+element-text {
+    background-color: transparent;
+    text-color:       inherit;
+}
+
+element-icon {
+    background-color: transparent;
+}
+
+message {
+    background-color: @background-alt;
+}
+
+textbox {
+    background-color: @background-alt;
+    text-color:       @foreground;
+}

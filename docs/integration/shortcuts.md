@@ -1,9 +1,9 @@
 # Keyboard Shortcut Integration
 
-All shortcuts must invoke the same CLI/core apply path:
+All shortcuts invoke the same CLI/core apply path:
 
 ```bash
-yaswitch apply --theme ~/.config/yaswitch/themes/<theme> --compositor <compositor> --json
+yaswitch apply --theme ~/.config/yaswitch/themes/<theme> --json
 ```
 
 ## Sway
@@ -11,10 +11,10 @@ yaswitch apply --theme ~/.config/yaswitch/themes/<theme> --compositor <composito
 Install helper file:
 
 ```bash
-yaswitch install-shortcut --compositor sway
+yaswitch install-shortcut
 ```
 
-Then include generated file in your sway config:
+Then include the generated file in your sway config:
 
 ```ini
 include ~/.config/yaswitch/shortcuts/sway-cycle.conf
@@ -23,29 +23,35 @@ include ~/.config/yaswitch/shortcuts/sway-cycle.conf
 Generated cycle binding (Right Alt + Tab):
 
 ```ini
-bindsym Mod1+Tab exec yaswitch cycle --compositor sway --json
+bindsym Mod1+Tab exec yaswitch cycle
 ```
+
+Bind a specific theme:
 
 ```ini
-bindsym $mod+Shift+t exec yaswitch apply --theme ~/.config/yaswitch/themes/minimal --compositor sway --json
+bindsym $mod+Shift+t exec yaswitch apply --theme ~/.config/yaswitch/themes/minimal
 ```
 
-## Hyprland
+## Reload behaviour
 
-```ini
-bind = SUPER_SHIFT, T, exec, yaswitch apply --theme ~/.config/yaswitch/themes/minimal --compositor hyprland --json
+A shortcut-triggered apply reloads what it can and reports the rest:
+
+- kitty and waybar are signalled and update in place.
+- sway is reloaded over `$SWAYSOCK`.
+- rofi picks up the new theme on its next launch.
+- btop and GTK apps need a restart; the report carries
+  `SKIP_RELOAD_UNSUPPORTED` with a note rather than failing.
+
+A reload that fails is reported as `RELOAD_FAILED` on that action only. The
+apply itself still succeeds, because the config files on disk are already
+correct.
+
+## Testing a binding safely
+
+Point the same command at a sandbox before wiring it to a key:
+
+```bash
+yaswitch apply --theme <path> --root /tmp/yaswitch-sandbox/home --dry-run --diff
 ```
 
-## Niri
-
-```kdl
-binds {
-  Mod+Shift+T { spawn "yaswitch" "apply" "--theme" "~/.config/yaswitch/themes/minimal" "--compositor" "niri" "--json" }
-}
-```
-
-## DWL / MangoWM
-
-Shortcuts are supported, but reload is safe-skipped in v1:
-- reason code: `SKIP_RELOAD_UNSUPPORTED`
-- apply remains non-fatal and returns structured status.
+See `docs/testing.md`.

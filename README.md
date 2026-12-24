@@ -1,118 +1,112 @@
 # yaswitch
 
-[![CI](https://github.com/ironlukas1/yaswitch/actions/workflows/ci.yml/badge.svg)](https://github.com/ironlukas1/yaswitch/actions/workflows/ci.yml)
-![Rust](https://img.shields.io/badge/rust-2021-orange)
-![Wayland](https://img.shields.io/badge/Wayland-Sway%20%C2%B7%20Hyprland%20%C2%B7%20Niri-blue)
-![license](https://img.shields.io/badge/license-MIT-green)
+> **One-liner:** one palette, applied to every app on the desktop, safely and in one keystroke.
 
-**One command to re-theme your whole Wayland desktop, with rollback if anything fails.**
+A theme switcher for **Sway on CachyOS**. A theme is a palette and a wallpaper;
+yaswitch knows where each app keeps its config and rewrites all of them
+transactionally, with rollback if anything fails.
 
-Linux theming means editing a dozen config files in a dozen formats: terminal, bar,
-editor, GTK, compositor. yaswitch keeps one `theme.yaml` (a base16 palette + which apps
-to touch), renders each app's config from templates, applies everything as **one
-transaction**, and reloads the compositor. If any step fails, every file goes back to
-how it was.
+## Scope
 
-```console
-$ yaswitch palette --wallpaper ~/Pictures/synthwave.png
-palette for ~/Pictures/synthwave.png
-  ██████ base00  #130729
-  ██████ base01  #1D1A39
-  ...
-  ██████ base08  #FE6775
-  ██████ base0B  #35B335
-  ██████ base0D  #276672
-$ yaswitch apply --theme ~/.config/yaswitch/themes/synthwave --compositor sway
-$ yaswitch cycle            # next theme, bound to a key
-```
+Deliberately narrow: **Sway / swayfx**, on Arch-family Linux, for this set of apps.
 
-## Features
+| App | What gets themed | Reload |
+| --- | --- | --- |
+| kitty | full 16-colour palette, cursor, tabs, borders | `SIGUSR1`, live |
+| waybar | bar background, modules, workspace states, tooltips | `SIGUSR2`, live |
+| rofi | window, input bar, list, selection states | next launch |
+| sway | window borders and the wallpaper | `swaymsg reload`, live |
+| btop | full generated btop theme | restart |
+| gtk-3 / gtk-4 | colour definitions and base widget colours | restart, best effort |
 
-- **Transactional apply.** Every write is journaled first; a failure in any adapter
-  rolls back all of them. Paths are sandboxed, so a theme can't write outside the
-  allowed config roots.
-- **Preflight plan + dry run.** See exactly what will change, with a risk level per step,
-  before anything is touched (`--dry-run --json`).
-- **Palette from your wallpaper.** Decodes PNG / JPEG / WebP, finds the dominant colours,
-  and builds a readable dark base16 palette: a background-to-foreground ramp from the
-  image's darkest and lightest tones, accents taken from the image near each base16 hue
-  (invented only when the image has none), all lifted to stay legible. Deterministic:
-  the same image always gives the same palette.
-- **Theme cycling** with a generated keyboard shortcut for your compositor.
-- **Scriptable.** Every command has `--json` output with stable reason codes.
-
-## Support
-
-| | |
-|---|---|
-| **Compositors, full** | Sway, Hyprland, Niri |
-| **Compositors, safe-skip** | DWL, MangoWM (no live reload: config is written, reload is skipped with a reason code) |
-| **Apps** | kitty, Waybar, Neovim, VS Code, GTK |
-
-Details: [`docs/compatibility.md`](docs/compatibility.md).
-
-## Install
-
-Prebuilt binary (x86_64 Linux) from [Releases](https://github.com/ironlukas1/yaswitch/releases), or build it:
-
-```bash
-cargo install --git https://github.com/ironlukas1/yaswitch
-```
-
-## Quick start
-
-```bash
-yaswitch validate-theme examples/themes/minimal
-yaswitch apply --theme examples/themes/minimal --dry-run --json   # see the plan
-yaswitch apply --theme examples/themes/minimal
-yaswitch install-shortcut --compositor sway                       # bind `yaswitch cycle` to a key
-```
+Apps that are not installed are safe-skipped, not errors.
 
 ## A theme
 
 ```yaml
 schema_version: 1
-theme_name: Synthwave
-palette:            # base16: base00-07 background → foreground, base08-0F accents
-  base00: "#130729"
-  base05: "#71B4B8"
-  base08: "#FE6775"
-  # ...
-targets:            # only the apps listed here are touched
-  kitty:
-    template: kitty.conf.template     # {{base00}} … {{base0F}} placeholders
-    destination: kitty.conf
-    mode: inject
+theme_name: Pulp
+palette:
+  base00: "#2d1b2e"   # background
+  base01: "#3d2540"
+  # ... through base0F, base16-style
 wallpaper:
-  path: wallpaper.png
+  path: "wallpaper.png"
   mode: fill
 ```
 
-See [`examples/themes/minimal`](examples/themes/minimal).
+That is the whole format. A theme never names the apps it applies to — the
+compiled-in registry in [`src/apps/registry.rs`](src/apps/registry.rs) decides
+that, so every theme reaches every app automatically.
+
+## Getting started
+
+```bash
+cargo build --release
+
+yaswitch doctor        # what is installed and what is wired up
+yaswitch bootstrap     # one-time: add an include line to each app's config
+yaswitch apply --theme ~/.config/yaswitch/themes/pulp
+```
+
+`bootstrap` is the only command that edits a config you wrote, and it does so
+inside a marker block:
+
+```conf
+# yaswitch:begin
+include yaswitch.conf
+# yaswitch:end
+```
+
+Everything after that only rewrites the `yaswitch.*` files that yaswitch owns.
+
+## Cycling
+
+Drop theme directories in `~/.config/yaswitch/themes/`, then:
+
+```bash
+yaswitch cycle                 # advance to the next theme
+yaswitch install-shortcut      # generate a sway keybinding include
+```
+
+## Try it without touching your configs
+
+```bash
+./scripts/sandbox.sh init      # copy your configs to /tmp/yaswitch-sandbox
+./scripts/sandbox.sh diff      # preview a theme as a unified diff
+./scripts/sandbox.sh sway      # nested Sway session using the copies
+```
+
+See [docs/testing.md](docs/testing.md). Any command also takes `--root <dir>` to
+treat that directory as `$HOME`, and `--dry-run --diff` to show what would change
+without writing.
 
 ## Commands
 
-| command | does |
-|---|---|
-| `apply --theme <dir> [--compositor <name>] [--target <id>] [--dry-run] [--json]` | apply a theme (or one target of it) |
-| `cycle [--compositor <name>] [--dry-run] [--json]` | switch to the next installed theme |
-| `palette --wallpaper <image> [--json]` | generate a base16 palette from an image |
-| `validate-theme <dir>` | check a theme without applying it |
-| `install-shortcut [--compositor sway]` | write a key binding for `cycle` |
-| `doctor --json` | where yaswitch keeps its config, state, cache and backups |
-
-More: [`docs/shortcuts.md`](docs/shortcuts.md), [`docs/integration/shortcuts.md`](docs/integration/shortcuts.md).
-
-## Development
-
-```bash
-cargo test                      # 80 tests: unit, CLI contract, rollback / failure injection
-cargo clippy --all-targets -- -D warnings
+```text
+yaswitch apply --theme <path> [--only <app>] [--dry-run] [--diff] [--no-reload] [--json]
+yaswitch cycle [--dry-run] [--diff] [--no-reload] [--json]
+yaswitch bootstrap [--only <app>] [--dry-run] [--diff]
+yaswitch doctor [--json]
+yaswitch validate-theme <path>
+yaswitch install-shortcut
+yaswitch palette --wallpaper <path> [--json]
 ```
 
-CI runs fmt, clippy and the tests on every push; pushing a `v*` tag builds and
-publishes a release binary.
+All of them accept `--root <dir>`.
 
-## License
+## Safety
 
-MIT
+- yaswitch owns whole files; your configs are edited once, inside markers.
+- Writes go through a journalled transaction with automatic rollback.
+- Only registry app directories are writable; anything else is
+  `PATH_OUTSIDE_ALLOWED_ROOT`.
+- A concurrent apply is refused with `TRANSACTION_LOCK_BUSY` rather than
+  interleaved.
+- Failed reloads never fail an apply — the files are already correct.
+
+## Documentation
+
+- Testing and the sandbox: [docs/testing.md](docs/testing.md)
+- Shortcuts: [docs/shortcuts.md](docs/shortcuts.md)
+- Integration snippets: [docs/integration/shortcuts.md](docs/integration/shortcuts.md)
