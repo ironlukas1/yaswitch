@@ -1,7 +1,7 @@
 use std::fs;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
-use yaswitch::core::result::ReasonCode;
 use yaswitch::core::transaction::Transaction;
 
 #[test]
@@ -17,7 +17,7 @@ fn transaction_writes_are_atomic() {
     let mut tx = Transaction::begin(&state_root).expect("expected transaction to begin");
     tx.write_file_atomic(&target_file, "new-content")
         .expect("expected transaction write to succeed");
-    tx.commit().expect("expected transaction commit");
+    tx.commit(true).expect("expected transaction commit");
 
     let file_content = fs::read_to_string(&target_file).expect("expected target to be readable");
     assert_eq!(file_content, "new-content");
@@ -43,78 +43,104 @@ fn transaction_rolls_back_on_mid_apply_failure() {
     assert_eq!(restored, "before-apply");
 }
 
+/// Dropping a transaction without committing leaves exactly what a killed
+/// process does: the journal on disk and the lock released.
+fn crash_after_writing(state_root: &Path, target: &Path, content: &str) {
+    let mut tx = Transaction::begin(state_root).expect("expected transaction to begin");
+    tx.write_file_atomic(target, content)
+        .expect("expected write before the crash");
+}
+
 #[test]
-fn transaction_recovers_after_simulated_crash() {
+fn the_next_run_undoes_an_interrupted_one() {
     let root = temp_test_root("crash-recovery");
     let state_root = root.join("state");
-    let target_file = root.join("config").join("niri-theme.conf");
-
-    fs::create_dir_all(target_file.parent().expect("expected parent directory"))
-        .expect("expected target parent directory creation");
-    fs::write(&target_file, "stable-before").expect("expected baseline file content");
+    let existing = root.join("existing.conf");
+    let created = root.join("created.conf");
+    fs::write(&existing, "stable-before").expect("expected baseline");
+    fs::set_permissions(&existing, fs::Permissions::from_mode(0o440)).expect("expected chmod");
 
     let mut tx = Transaction::begin(&state_root).expect("expected transaction to begin");
-    tx.write_file_atomic(&target_file, "in-flight")
-        .expect("expected write before simulated crash");
+    tx.write_file_atomic(&existing, "in-flight")
+        .expect("expected write");
+    tx.write_file_atomic(&created, "in-flight")
+        .expect("expected write");
+    drop(tx);
 
-    let rollback_token = tx.rollback_token();
-    rollback_token
-        .recover()
-        .expect("expected crash recovery to rollback from journal");
+    Transaction::begin(&state_root).expect("expected recovery");
 
-    let restored = fs::read_to_string(&target_file).expect("expected recovered file content");
-    assert_eq!(restored, "stable-before");
-}
-
-#[test]
-fn transaction_invalid_journal_is_reported() {
-    let root = temp_test_root("invalid-journal");
-    let state_root = root.join("state");
-    let target_file = root.join("config").join("dummy.conf");
-
-    fs::create_dir_all(target_file.parent().expect("expected parent directory"))
-        .expect("expected target parent directory creation");
-
-    let tx = Transaction::begin(&state_root).expect("expected transaction to begin");
-    let token = tx.rollback_token();
-
-    let tx_dir = tx
-        .journal()
-        .backup_root
-        .parent()
-        .expect("backup root should have transaction directory");
-    let journal_path = tx_dir.join("journal.json");
-    fs::write(&journal_path, "{ definitely-not-valid-json")
-        .expect("expected invalid journal fixture write");
-
-    let error = token
-        .recover()
-        .expect_err("expected invalid journal recovery to fail");
-    assert_eq!(error.code(), ReasonCode::TransactionJournalInvalid);
-}
-
-#[test]
-fn transaction_recover_releases_apply_lock() {
-    let root = temp_test_root("recover-lock-release");
-    let state_root = root.join("state");
-    let target_file = root.join("config").join("niri.conf");
-
-    fs::create_dir_all(target_file.parent().expect("expected parent directory"))
-        .expect("expected target parent creation");
-    fs::write(&target_file, "before").expect("expected baseline target write");
-
-    let mut tx = Transaction::begin(&state_root).expect("expected transaction begin");
-    tx.write_file_atomic(&target_file, "during")
-        .expect("expected transactional write");
-
-    let token = tx.rollback_token();
-    token.recover().expect("expected crash recovery");
-
-    let lock_file = state_root.join("locks").join("apply.lock");
-    assert!(
-        !lock_file.exists(),
-        "expected lock file to be released after recover"
+    assert_eq!(
+        fs::read_to_string(&existing).expect("expected restored file"),
+        "stable-before"
     );
+    let mode = fs::metadata(&existing)
+        .expect("expected metadata")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o440);
+    assert!(!created.exists());
+}
+
+#[test]
+fn recovery_never_reverts_an_edit_made_since_the_crash() {
+    let root = temp_test_root("crash-then-edit");
+    let state_root = root.join("state");
+    let target = root.join("kitty.conf");
+    fs::write(&target, "before").expect("expected baseline");
+
+    crash_after_writing(&state_root, &target, "in-flight");
+    fs::write(&target, "edited by hand").expect("expected user edit");
+    Transaction::begin(&state_root).expect("expected recovery");
+
+    // Recovery runs once; matching content later on is a coincidence.
+    fs::write(&target, "in-flight").expect("expected user edit");
+    Transaction::begin(&state_root).expect("expected a clean start");
+    assert_eq!(
+        fs::read_to_string(&target).expect("expected target"),
+        "in-flight"
+    );
+}
+
+#[test]
+fn an_uncommitted_journal_from_an_older_version_changes_nothing() {
+    let root = temp_test_root("legacy-journal");
+    let state_root = root.join("state");
+    let tx_root = state_root.join("transactions/tx-1");
+    let target = root.join("kitty.conf");
+    fs::create_dir_all(tx_root.join("backups")).expect("expected dirs");
+    fs::write(&target, "current").expect("expected target");
+    fs::write(tx_root.join("backups/old.bak"), "ancient").expect("expected backup");
+    // Older versions left this behind after every rolled back apply.
+    let journal = serde_json::json!({
+        "id": "tx-1",
+        "backup_root": tx_root.join("backups"),
+        "entries": [{
+            "target_path": target,
+            "backup_path": tx_root.join("backups/old.bak"),
+        }],
+        "committed": false,
+        "lock_path": state_root.join("locks/apply.lock"),
+    });
+    fs::write(tx_root.join("journal.json"), journal.to_string()).expect("expected journal");
+
+    Transaction::begin(&state_root).expect("expected a clean start");
+
+    assert_eq!(
+        fs::read_to_string(&target).expect("expected target"),
+        "current"
+    );
+    assert!(tx_root.join("backups/old.bak").exists());
+}
+
+#[test]
+fn a_damaged_journal_does_not_block_new_transactions() {
+    let root = temp_test_root("damaged-journal");
+    let tx_root = root.join("state/transactions/tx-1");
+    fs::create_dir_all(&tx_root).expect("expected dirs");
+    fs::write(tx_root.join("journal.json"), "{ nope").expect("expected journal");
+
+    Transaction::begin(&root.join("state")).expect("expected a clean start");
+    assert!(tx_root.exists());
 }
 
 fn temp_test_root(suffix: &str) -> PathBuf {

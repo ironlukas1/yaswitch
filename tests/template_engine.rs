@@ -122,3 +122,14 @@ fn read_config_key_ignores_commented_lines() {
     );
     assert_eq!(read_config_key(content, "missing"), None);
 }
+
+#[test]
+fn a_value_that_looks_like_a_placeholder_is_left_alone() {
+    let context = HashMap::from([
+        ("path".to_string(), "/w/{{base00}}.png".to_string()),
+        ("base00".to_string(), "#000000".to_string()),
+    ]);
+
+    let rendered = render_template("bg {{path}} {{base00}}", &context).expect("expected render");
+    assert_eq!(rendered, "bg /w/{{base00}}.png #000000");
+}

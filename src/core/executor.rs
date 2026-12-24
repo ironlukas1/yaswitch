@@ -1,8 +1,12 @@
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::apps::registry::{AppSpec, Bootstrap, Reload};
+use crate::core::cycle::write_cycle_state;
 use crate::core::diff::unified_diff;
 use crate::core::paths::ensure_path_within_allowed_roots;
 use crate::core::planner::{ActionType, PlannerOptions, PreflightPlan, selected_apps};
@@ -61,7 +65,7 @@ pub fn plan_writes(
 
         let path = app.payload_path(config_root);
         let after = render_template(app.template, &context)?;
-        let before = fs::read_to_string(&path).unwrap_or_default();
+        let before = read_existing(&path)?;
 
         writes.push(PendingWrite {
             app_id: app.id.to_string(),
@@ -72,6 +76,22 @@ pub fn plan_writes(
     }
 
     Ok(writes)
+}
+
+/// A file's current text, empty when it does not exist. Any other failure is an
+/// error: treating an unreadable config as empty would overwrite it.
+fn read_existing(path: &Path) -> Result<String, YaswitchError> {
+    match fs::read_to_string(path) {
+        Ok(content) => Ok(content),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(YaswitchError::new(
+            ReasonCode::TransactionIoFailed,
+            format!(
+                "cannot read {}, so it will not be overwritten: {error}",
+                path.display()
+            ),
+        )),
+    }
 }
 
 /// Resolve the one-time config edits that wire each app up to its payload file.
@@ -98,7 +118,7 @@ pub fn plan_bootstrap_writes(options: &PlannerOptions) -> Result<Vec<PendingWrit
         }
 
         let path = app.bootstrap_path(config_root);
-        let before = fs::read_to_string(&path).unwrap_or_default();
+        let before = read_existing(&path)?;
         let after = bootstrap_content(app, config_root, &before)?;
 
         writes.push(PendingWrite {
@@ -153,13 +173,41 @@ fn bootstrap_content(
 }
 
 /// Commit a set of pending writes inside one transaction, rolling every file
-/// back if any single write fails.
+/// back if any single write fails. Backups of the originals are kept.
 pub fn commit_writes(
     writes: &[PendingWrite],
     state_root: &Path,
     allowed_roots: &[PathBuf],
+    home: &Path,
 ) -> Result<usize, YaswitchError> {
+    in_transaction(state_root, true, |tx| {
+        write_all(tx, writes, allowed_roots, home)
+    })
+}
+
+fn in_transaction<T>(
+    state_root: &Path,
+    keep_backups: bool,
+    work: impl FnOnce(&mut Transaction) -> Result<T, YaswitchError>,
+) -> Result<T, YaswitchError> {
     let mut tx = Transaction::begin(state_root)?;
+    let result = work(&mut tx).and_then(|value| tx.commit(keep_backups).map(|()| value));
+
+    result.map_err(|error| match tx.rollback() {
+        Ok(()) => error,
+        Err(rollback) => YaswitchError::new(
+            error.code(),
+            format!("{}; rollback also failed: {rollback}", error.message()),
+        ),
+    })
+}
+
+fn write_all(
+    tx: &mut Transaction,
+    writes: &[PendingWrite],
+    allowed_roots: &[PathBuf],
+    home: &Path,
+) -> Result<usize, YaswitchError> {
     let mut written = 0;
 
     for write in writes {
@@ -167,22 +215,30 @@ pub fn commit_writes(
             continue;
         }
 
-        if let Err(error) = ensure_path_within_allowed_roots(&write.path, allowed_roots) {
-            tx.rollback()?;
-            return Err(error);
+        let path = ensure_path_within_allowed_roots(&write.path, allowed_roots, home)?;
+        let current = read_existing(&path)?;
+        // Two apps can share one file through symlinks.
+        if current == write.after {
+            continue;
+        }
+        if current != write.before {
+            return Err(YaswitchError::new(
+                ReasonCode::TransactionIoFailed,
+                format!(
+                    "{} changed while yaswitch was running; try again",
+                    path.display()
+                ),
+            ));
         }
 
-        if let Err(error) = tx.write_file_atomic(&write.path, &write.after) {
-            tx.rollback()?;
-            return Err(error);
-        }
+        tx.write_file_atomic(&path, &write.after)?;
         written += 1;
     }
 
-    tx.commit()?;
     Ok(written)
 }
 
+/// Apply a plan and record its theme as the active one.
 pub fn execute_plan(
     plan: &PreflightPlan,
     options: &PlannerOptions,
@@ -193,10 +249,20 @@ pub fn execute_plan(
         return Ok(build_report_from_plan(plan, "planned"));
     }
 
-    let writes = plan_writes(plan, options)?;
-    commit_writes(&writes, state_root, allowed_roots)?;
+    // Everything here is regenerated output, so backups are only worth keeping
+    // until the commit. Planning happens under the lock so that a queued apply
+    // compares against what the previous one wrote.
+    in_transaction(state_root, false, |tx| {
+        let writes = plan_writes(plan, options)?;
+        write_all(tx, &writes, allowed_roots, &options.home)?;
+        write_cycle_state(
+            &state_root.join("cycle_state.json"),
+            Path::new(&options.theme_dir),
+        )
+    })?;
 
     let mut report = build_report_from_plan(plan, "applied");
+    report.mark_written();
     run_reloads(plan, options, &mut report);
     Ok(report)
 }
@@ -219,56 +285,126 @@ fn run_reloads(plan: &PreflightPlan, options: &PlannerOptions, report: &mut Appl
                 // Matching by name alone (`pkill -x waybar`) would also signal
                 // the real session's instance during a sandboxed run, so only
                 // processes belonging to this run's home are signalled.
-                signal_processes(process, signal, &options.home).map(|_| true)
+                signal_processes(process, signal, &options.home)
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
             }
-            Reload::Command(argv) => Command::new(argv[0])
-                .args(&argv[1..])
-                .status()
-                .map(|status| status.success()),
+            Reload::Command(argv) => {
+                if !is_own_home(&options.home) {
+                    report.mark_reload_skipped(&action.id, "this run is for another home");
+                    continue;
+                }
+                run_bounded(Command::new(argv[0]).args(&argv[1..]))
+            }
             Reload::SwayIpc => {
-                let payload = app.payload_path(options.config_root.as_path());
-                Ok(replay_sway_directives(&payload))
+                if !sway_belongs_to(&options.home) {
+                    report.mark_reload_skipped(&action.id, "no running sway for this home");
+                    continue;
+                }
+                replay_sway_directives(&app.payload_path(options.config_root.as_path()))
             }
             Reload::Manual(_) => continue,
         };
 
-        if !matches!(outcome, Ok(true)) {
-            report.mark_reload_failed(&action.id, app.id);
+        match outcome {
+            Ok(()) => report.mark_reloaded(&action.id),
+            Err(detail) => report.mark_reload_failed(&action.id, app.id, &detail),
         }
+    }
+}
+
+/// How long one reload helper may take. A wedged compositor must not leave the
+/// apply hanging behind a keybinding.
+const RELOAD_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Run a helper to completion, killing it at the timeout. Its stdout is dropped
+/// so that it cannot corrupt a `--json` report.
+fn run_bounded(command: &mut Command) -> Result<(), String> {
+    let program = command.get_program().to_string_lossy().to_string();
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("cannot run {program}: {error}"))?;
+    let deadline = Instant::now() + RELOAD_TIMEOUT;
+
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("{program} failed ({status})")),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "{program} did not answer within {}s",
+                    RELOAD_TIMEOUT.as_secs()
+                ));
+            }
+            Err(error) => return Err(format!("{program}: {error}")),
+        }
+    }
+}
+
+fn is_own_home(home: &Path) -> bool {
+    std::env::var_os("HOME").is_some_and(|value| Path::new(&value) == home)
+}
+
+/// Whether `$SWAYSOCK` leads to a sway running with this `$HOME`. The variable
+/// is inherited, so a sandboxed run started from the real desktop still sees
+/// the real session's socket.
+fn sway_belongs_to(home: &Path) -> bool {
+    let Some(socket) = std::env::var_os("SWAYSOCK").filter(|value| !value.is_empty()) else {
+        return false;
+    };
+
+    // sway names its socket sway-ipc.<uid>.<pid>.sock unless told otherwise.
+    let pid = Path::new(&socket)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("sway-ipc.")?.strip_suffix(".sock"))
+        .and_then(|ids| ids.split_once('.')?.1.parse::<u32>().ok());
+
+    match pid {
+        Some(pid) => fs::read(format!("/proc/{pid}/environ"))
+            .is_ok_and(|environ| environ_home_is(&environ, home)),
+        None => is_own_home(home),
     }
 }
 
 /// Directives from the sway payload that are also valid runtime IPC commands.
 /// `set $var` lines are deliberately excluded: sway resolves variables from its
 /// loaded config, so replaying them would apply the previous theme's colours.
+///
+/// sway strips one level of backslashes from config lines but not from IPC
+/// commands, so that level is removed here.
 #[must_use]
-pub fn sway_ipc_directives(payload: &str) -> Vec<&str> {
+pub fn sway_ipc_directives(payload: &str) -> Vec<String> {
     payload
         .lines()
         .map(str::trim)
         .filter(|line| line.starts_with("client.") || line.starts_with("output "))
+        .map(|line| {
+            let mut chars = line.chars();
+            std::iter::from_fn(|| match chars.next() {
+                Some('\\') => chars.next(),
+                other => other,
+            })
+            .collect()
+        })
         .collect()
 }
 
 /// Push the sway payload's colours and wallpaper over `$SWAYSOCK`.
-/// Returns false if any directive was rejected.
-fn replay_sway_directives(payload_path: &Path) -> bool {
-    let Ok(payload) = fs::read_to_string(payload_path) else {
-        return false;
-    };
+fn replay_sway_directives(payload_path: &Path) -> Result<(), String> {
+    let payload = fs::read_to_string(payload_path)
+        .map_err(|error| format!("cannot read {}: {error}", payload_path.display()))?;
 
-    let directives = sway_ipc_directives(&payload);
-    if directives.is_empty() {
-        return false;
+    for directive in sway_ipc_directives(&payload) {
+        run_bounded(Command::new("swaymsg").arg("--").arg(&directive))
+            .map_err(|error| format!("{error} on `{directive}`"))?;
     }
-
-    directives.into_iter().all(|directive| {
-        Command::new("swaymsg")
-            .arg("--")
-            .arg(directive)
-            .status()
-            .is_ok_and(|status| status.success())
-    })
+    Ok(())
 }
 
 /// Signal every process named `name` whose `$HOME` is `home`, and report how
@@ -302,14 +438,12 @@ pub fn signal_processes(name: &str, signal: &str, home: &Path) -> std::io::Resul
             continue;
         }
 
-        let pid = entry.file_name().to_string_lossy().to_string();
-        if Command::new("kill")
-            .arg(format!("-{signal}"))
-            .arg(&pid)
-            .status()
-            .is_ok_and(|status| status.success())
-        {
-            signalled += 1;
+        let pid = entry.file_name();
+        match run_bounded(Command::new("kill").arg(format!("-{signal}")).arg(&pid)) {
+            Ok(()) => signalled += 1,
+            // It exited between the scan and the signal.
+            Err(_) if !path.exists() => {}
+            Err(error) => return Err(std::io::Error::other(error)),
         }
     }
 
@@ -317,9 +451,8 @@ pub fn signal_processes(name: &str, signal: &str, home: &Path) -> std::io::Resul
 }
 
 fn environ_home_is(environ: &[u8], home: &Path) -> bool {
-    let expected = home.as_os_str().as_encoded_bytes();
     environ
         .split(|byte| *byte == 0)
         .filter_map(|entry| entry.strip_prefix(b"HOME="))
-        .any(|value| value == expected)
+        .any(|value| Path::new(OsStr::from_bytes(value)) == home)
 }

@@ -71,7 +71,7 @@ fn a_failed_reload_is_reported_without_failing_the_apply() {
     let home = SandboxHome::with_apps("report-reload-failed", &["kitty"]);
     let mut report = build_report_from_plan(&plan_for(&home), "applied");
 
-    report.mark_reload_failed("reload-kitty", "kitty");
+    report.mark_reload_failed("reload-kitty", "kitty", "kill failed");
 
     assert_eq!(report.status, "applied");
     assert!(

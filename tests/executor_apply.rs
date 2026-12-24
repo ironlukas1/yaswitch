@@ -150,8 +150,13 @@ fn writes_outside_the_sandbox_are_rejected_and_rolled_back() {
     let writes = plan_writes(&plan, &options).expect("expected planned writes");
 
     // An allow-list that covers nothing the plan wants to write.
-    let error = commit_writes(&writes, &home.state_dir(), &[home.root.join("nowhere")])
-        .expect_err("expected the sandbox check to reject the write");
+    let error = commit_writes(
+        &writes,
+        &home.state_dir(),
+        &[home.root.join("nowhere")],
+        &home.root,
+    )
+    .expect_err("expected the sandbox check to reject the write");
 
     assert_eq!(error.code(), ReasonCode::PathOutsideAllowedRoot);
     assert!(!home.exists("kitty/yaswitch.conf"));
@@ -163,8 +168,13 @@ fn bootstrap_wires_each_app_up_exactly_once() {
     let options = options_for(&home, false);
 
     let writes = plan_bootstrap_writes(&options).expect("expected bootstrap planning");
-    commit_writes(&writes, &home.state_dir(), &allowed_roots(&home))
-        .expect("expected bootstrap to commit");
+    commit_writes(
+        &writes,
+        &home.state_dir(),
+        &allowed_roots(&home),
+        &home.root,
+    )
+    .expect("expected bootstrap to commit");
 
     let kitty = home.read("kitty/kitty.conf");
     assert!(kitty.contains("font_size 12"), "user config must survive");
@@ -236,8 +246,40 @@ fn bootstrap_status_is_reported_per_app() {
 
     let options = options_for(&home, false);
     let writes = plan_bootstrap_writes(&options).expect("expected bootstrap planning");
-    commit_writes(&writes, &home.state_dir(), &allowed_roots(&home))
-        .expect("expected bootstrap to commit");
+    commit_writes(
+        &writes,
+        &home.state_dir(),
+        &allowed_roots(&home),
+        &home.root,
+    )
+    .expect("expected bootstrap to commit");
 
     assert!(kitty.bootstrap_is_wired(&home.config_root()));
+}
+
+/// Both expected strings were checked against a real sway: they are the forms
+/// that reach swaybg as the original path.
+#[test]
+fn a_wallpaper_path_with_special_characters_is_quoted_for_sway() {
+    let home = SandboxHome::with_apps("sway-quoting", &["sway"]);
+    let theme = home.root.join("a b;c,$(x)'\"\\");
+    sandbox::write_theme(&theme, "Odd", "#123456");
+    let options = PlannerOptions {
+        theme_dir: theme.to_string_lossy().to_string(),
+        ..options_for(&home, false)
+    };
+    let plan = build_preflight_plan(&options).expect("expected planning to succeed");
+    execute_plan(&plan, &options, &home.state_dir(), &allowed_roots(&home))
+        .expect("expected apply to succeed");
+
+    let payload = home.read("sway/yaswitch.conf");
+    let in_file = r#"a\\ b\\;c\\,\\$''\\(x\\)\\'\\\"\\\\/wallpaper.png" fill"#;
+    assert!(payload.contains(in_file), "{payload}");
+
+    let over_ipc = r#"a\ b\;c\,\$''\(x\)\'\"\\/wallpaper.png" fill"#;
+    let directives = yaswitch::core::executor::sway_ipc_directives(&payload);
+    assert!(
+        directives.iter().any(|line| line.contains(over_ipc)),
+        "{directives:?}"
+    );
 }

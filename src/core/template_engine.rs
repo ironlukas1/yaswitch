@@ -29,27 +29,22 @@ pub fn render_template(
     template: &str,
     context: &HashMap<String, String>,
 ) -> Result<String, YaswitchError> {
-    let mut rendered = template.to_owned();
-
-    for (key, value) in context {
-        let placeholder = format!("{{{{{key}}}}}");
-        rendered = rendered.replace(&placeholder, value);
-    }
-
+    // One pass, so a value that itself contains `{{` is left as it is.
+    let mut rendered = String::new();
     let mut unresolved_keys = Vec::new();
-    let mut current = rendered.as_str();
-    while let Some(open_idx) = current.find("{{") {
-        let after_open = &current[open_idx + 2..];
-        if let Some(close_idx) = after_open.find("}}") {
-            let key = after_open[..close_idx].trim();
-            if !key.is_empty() {
-                unresolved_keys.push(key.to_string());
-            }
-            current = &after_open[close_idx + 2..];
-        } else {
+    let mut rest = template;
+    while let Some((before, after_open)) = rest.split_once("{{") {
+        let Some((key, after)) = after_open.split_once("}}") else {
             break;
+        };
+        rendered.push_str(before);
+        match context.get(key.trim()) {
+            Some(value) => rendered.push_str(value),
+            None => unresolved_keys.push(key.trim().to_string()),
         }
+        rest = after;
     }
+    rendered.push_str(rest);
 
     if !unresolved_keys.is_empty() {
         unresolved_keys.sort();

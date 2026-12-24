@@ -20,10 +20,9 @@ fn e2e_atomic_recovery() {
     tx.write_file_atomic(&target_file, "during-apply")
         .expect("expected write during transaction");
 
-    let rollback_token = tx.rollback_token();
-    rollback_token
-        .recover()
-        .expect("expected recovery from in-flight transaction");
+    // Dropping without a commit is what a killed process leaves behind.
+    drop(tx);
+    Transaction::begin(&state_root).expect("expected the next run to recover");
 
     let after = fs::read_to_string(&target_file).expect("expected restored target content");
     assert_eq!(after, "before-apply");

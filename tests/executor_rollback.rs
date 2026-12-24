@@ -40,8 +40,13 @@ fn a_failed_write_rolls_the_whole_batch_back() {
         escaping_write(&home),
     ];
 
-    let error = commit_writes(&writes, &home.state_dir(), &allowed_roots(&home))
-        .expect_err("expected the escaping write to abort the batch");
+    let error = commit_writes(
+        &writes,
+        &home.state_dir(),
+        &allowed_roots(&home),
+        &home.root,
+    )
+    .expect_err("expected the escaping write to abort the batch");
 
     assert_eq!(error.code(), ReasonCode::PathOutsideAllowedRoot);
     assert_eq!(
@@ -66,8 +71,13 @@ fn rollback_removes_files_that_did_not_exist_before() {
         escaping_write(&home),
     ];
 
-    commit_writes(&writes, &home.state_dir(), &allowed_roots(&home))
-        .expect_err("expected the batch to fail");
+    commit_writes(
+        &writes,
+        &home.state_dir(),
+        &allowed_roots(&home),
+        &home.root,
+    )
+    .expect_err("expected the batch to fail");
 
     assert!(
         !kitty_payload.exists(),
@@ -88,8 +98,13 @@ fn a_no_op_write_is_skipped_entirely() {
         after: "same\n".to_string(),
     }];
 
-    let written = commit_writes(&writes, &home.state_dir(), &allowed_roots(&home))
-        .expect("expected a no-op batch to succeed");
+    let written = commit_writes(
+        &writes,
+        &home.state_dir(),
+        &allowed_roots(&home),
+        &home.root,
+    )
+    .expect("expected a no-op batch to succeed");
 
     assert_eq!(written, 0);
 }
