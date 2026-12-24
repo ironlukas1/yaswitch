@@ -2,7 +2,8 @@
 # Prove that applying a theme changes a real, running desktop.
 #
 # Starts a headless Sway with its own HOME, XDG directories and D-Bus, runs
-# waybar and kitty in it, applies themes, and reads pixels back with grim.
+# waybar and kitty in it, applies themes, and reads pixels back with grim. With
+# quickshell and wtype it also presses the shortcut and picks a theme by keyboard.
 # Your own session is never contacted: every process starts from `env -i`.
 #
 #   scripts/desktop-test.sh [screenshot-dir]
@@ -52,10 +53,13 @@ CONF="$HOME_DIR/.config"
 THEMES="$CONF/yaswitch/themes"
 mkdir -p "$CONF"/{sway,waybar,kitty} "$THEMES" "$HOME_DIR"/.local/state "$HOME_DIR"/.cache "$WORK/logs"
 mkdir -m 700 "$WORK/run"
+# The generated shortcut runs plain `yaswitch`.
+mkdir "$WORK/bin"
+ln -s "$BIN" "$WORK/bin/yaswitch"
 
 # Software rendering keeps pixels identical on every machine.
 SESSION=(env -i
-    PATH="$PATH" LANG=C.UTF-8 SHELL=/bin/sh
+    PATH="$WORK/bin:$PATH" LANG=C.UTF-8 SHELL=/bin/sh
     HOME="$HOME_DIR"
     XDG_RUNTIME_DIR="$WORK/run"
     XDG_CONFIG_HOME="$CONF"
@@ -235,6 +239,41 @@ check "it binds a key" grep -q '^bindsym ' "$SHORTCUT"
 printf 'include %s\n' "$SHORTCUT" >>"$CONF/sway/config"
 check "sway -C accepts the include on its own" in_session sway -C -c "$SHORTCUT"
 check "sway -C accepts the config that includes it" in_session sway -C -c "$CONF/sway/config"
+
+press() { in_session wtype "$@"; }
+
+# The overlay dims the wallpaper, and takes the keyboard before its first frame.
+overlay_is_open() { [[ "$(pixel "$WALL_AT")" != "$1" ]]; }
+
+if command -v quickshell >/dev/null && command -v wtype >/dev/null; then
+    log "Alt+Tab, Right, Enter: a -> b"
+    check "install-themes succeeds" in_session "$BIN" install-themes
+    check "sway loads the shortcut" in_session swaymsg reload
+    # Headless sway has no keyboard, and clients miss keys sent as one appears.
+    start keyboard wtype -s 600000
+    apply_theme a
+    expect_theme a 6-before-picker
+
+    press -M alt -k Tab -m alt
+    wait_for "the picker" 30 overlay_is_open 204060
+    sleep 0.5
+    [[ -z "$SHOTS" ]] || in_session grim "$SHOTS/7-picker.png"
+    press -k Right
+    press -k Return
+    expect_theme b 8-picked-b
+    expect_active b
+
+    # From the first theme instead of the active one, Left would wrap to the last.
+    log "it opens on the active theme: Alt+Tab, Left, Enter: b -> a"
+    press -M alt -k Tab -m alt
+    wait_for "the picker" 30 overlay_is_open a06020
+    press -k Left
+    press -k Return
+    expect_theme a 9-picked-a
+    expect_active a
+else
+    log "skipping the picker: it needs quickshell and wtype"
+fi
 
 log "nothing was restarted"
 check "waybar still runs as PID $WAYBAR_PID" test "$(cat "/proc/$WAYBAR_PID/comm" 2>/dev/null)" = waybar

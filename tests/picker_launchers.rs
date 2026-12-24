@@ -50,6 +50,17 @@ fn log(home: &SandboxHome) -> String {
     fs::read_to_string(home.root.join("log")).unwrap_or_default()
 }
 
+/// The notification is not waited for by yaswitch.
+fn wait_for_log(home: &SandboxHome) -> String {
+    for _ in 0..100 {
+        if !log(home).is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    log(home)
+}
+
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).to_string()
 }
@@ -137,14 +148,8 @@ fn a_crashed_launcher_is_an_error_with_a_notification() {
         assert!(stderr(&output).contains("boom"), "{}", stderr(&output));
         assert!(!applied(&home));
 
-        // The notification is not waited for.
-        for _ in 0..100 {
-            if !log(&home).is_empty() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        assert!(log(&home).contains("boom"), "{launcher}: no notification");
+        let message = wait_for_log(&home);
+        assert!(message.contains("boom"), "{launcher}: no notification");
     }
 }
 
@@ -205,6 +210,66 @@ fn a_second_press_closes_the_open_overlay() {
     let log = log(&home);
     assert_eq!(log.lines().count(), 1, "{log}");
     assert!(log.starts_with("ipc --path") && log.contains("call picker cancel"));
+}
+
+#[test]
+fn an_impatient_press_does_not_close_an_overlay_that_just_opened() {
+    let home = home_with_themes("pick-impatient");
+    let picker = home.root.join(".cache/yaswitch/picker");
+    fs::create_dir_all(&picker).expect("expected picker dir");
+    let lock = fs::File::create(picker.join("lock")).expect("expected lock file");
+    lock.lock().expect("expected lock");
+    // Written by whichever run opens the overlay.
+    fs::write(picker.join("themes.json"), "[]").expect("expected themes file");
+
+    let output = pick(&home, &[("quickshell", r#"echo "$@" >> "$LOG""#)], &[]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(log(&home), "");
+}
+
+#[test]
+fn the_overlay_gets_usable_colours_and_a_private_directory() {
+    let home = home_with_themes("pick-colours");
+    write_theme(
+        &home.config_root().join("yaswitch/themes/a first"),
+        "No hash",
+        "abcdef",
+    );
+    let output = pick(
+        &home,
+        &[(
+            "quickshell",
+            r#"/bin/cat "$YASWITCH_PICKER_DIR/themes.json" > "$LOG"; printf cancel > "$YASWITCH_PICKER_DIR/result""#,
+        )],
+        &[],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let themes: serde_json::Value = serde_json::from_str(&log(&home)).expect("expected json");
+    assert_eq!(themes[0]["palette"]["base0D"], "#abcdef");
+    let mode = fs::metadata(home.root.join(".cache/yaswitch/picker"))
+        .expect("expected picker dir")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
+#[test]
+fn an_apply_that_leaves_an_app_unthemed_is_announced() {
+    let home = home_with_themes("pick-unwired");
+    let stubs = [
+        ("rofi", "echo 0"),
+        (
+            "notify-send",
+            r#"printf '%s\n' "$@" > "$LOG.tmp"; /bin/mv "$LOG.tmp" "$LOG""#,
+        ),
+    ];
+    let output = pick(&home, &stubs, &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(applied(&home));
+    let message = wait_for_log(&home);
+    assert!(message.contains("kitty") && message.contains("yaswitch bootstrap"));
 }
 
 #[test]

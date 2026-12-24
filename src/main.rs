@@ -17,7 +17,7 @@ use yaswitch::core::themes::discover_themes;
 use yaswitch::core::transaction::{Transaction, lock_cycle};
 use yaswitch::library::{create_theme_from_wallpaper, install_starter_themes};
 use yaswitch::palette::generator::generate_palette_from_wallpaper;
-use yaswitch::ui::launcher::{notify_failure, pick_theme};
+use yaswitch::ui::launcher::{notify, pick_theme};
 
 const USAGE: &str = "\
 yaswitch - Sway theme switcher
@@ -303,7 +303,7 @@ fn cmd_list(args: &[String]) -> Result<(), YaswitchError> {
 }
 
 fn cmd_pick(args: &[String]) -> Result<(), YaswitchError> {
-    run_pick(args).inspect_err(notify_failure)
+    run_pick(args).inspect_err(|error| notify("Theme switch failed", &error.to_string()))
 }
 
 fn run_pick(args: &[String]) -> Result<(), YaswitchError> {
@@ -335,6 +335,35 @@ fn run_pick(args: &[String]) -> Result<(), YaswitchError> {
     } else {
         println!("picked {}", theme.name);
         print_human_report(&report, &paths);
+    }
+
+    // Behind a keybinding nobody reads the report.
+    let mut problems: Vec<String> = report
+        .actions
+        .iter()
+        .filter(|action| action.action_status == ActionStatus::Failed)
+        .map(|action| {
+            let note = action.remediation_note.as_deref().unwrap_or_default();
+            format!("{}: {note}", action.target)
+        })
+        .collect();
+    let unwired = unwired_apps(&paths);
+    let present = registry::APPS
+        .iter()
+        .filter(|app| app.is_present(&paths.app_config_dir))
+        .count();
+    // Some apps may be left out on purpose, but not all of them.
+    if !unwired.is_empty() && unwired.len() == present {
+        problems.push(format!(
+            "No app reads the theme yet ({}). Run `yaswitch bootstrap` once.",
+            unwired.join(", ")
+        ));
+    }
+    if !problems.is_empty() {
+        notify(
+            &format!("{} is only partly applied", theme.name),
+            &problems.join("\n"),
+        );
     }
 
     Ok(())
@@ -584,6 +613,17 @@ fn cmd_palette(args: &[String]) -> Result<(), YaswitchError> {
     Ok(())
 }
 
+/// Installed apps whose own config does not load the generated theme yet.
+fn unwired_apps(paths: &RuntimePaths) -> Vec<&'static str> {
+    registry::APPS
+        .iter()
+        .filter(|app| {
+            app.is_present(&paths.app_config_dir) && !app.bootstrap_is_wired(&paths.app_config_dir)
+        })
+        .map(|app| app.id)
+        .collect()
+}
+
 fn print_human_report(report: &yaswitch::core::report::ApplyReport, paths: &RuntimePaths) {
     println!("{}", report.status);
 
@@ -597,14 +637,7 @@ fn print_human_report(report: &yaswitch::core::report::ApplyReport, paths: &Runt
         println!("reload {outcome}: {}: {note}", action.target);
     }
 
-    let unwired: Vec<&str> = registry::APPS
-        .iter()
-        .filter(|app| {
-            app.is_present(&paths.app_config_dir) && !app.bootstrap_is_wired(&paths.app_config_dir)
-        })
-        .map(|app| app.id)
-        .collect();
-
+    let unwired = unwired_apps(paths);
     if !unwired.is_empty() {
         println!(
             "\nnot wired up yet: {}\n  run `yaswitch bootstrap` so these apps read the theme",

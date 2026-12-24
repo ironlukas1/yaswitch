@@ -66,5 +66,5 @@ pub fn cycle_state_json(selected_theme: &Path) -> Result<String, YaswitchError> 
 
 pub const CYCLE_SHORTCUT: &str = r#"# yaswitch generated shortcut
 # Include this from your sway config: include ~/.config/yaswitch/shortcuts/sway-cycle.conf
-bindsym Mod1+Tab exec yaswitch pick
+bindsym --no-repeat Mod1+Tab exec yaswitch pick
 "#;

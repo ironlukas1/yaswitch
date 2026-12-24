@@ -4,7 +4,7 @@
 `~/.config/yaswitch/shortcuts/sway-cycle.conf`, which contains:
 
 ```conf
-bindsym Mod1+Tab exec yaswitch pick
+bindsym --no-repeat Mod1+Tab exec yaswitch pick
 ```
 
 It does not edit your Sway config; you add the include line yourself
@@ -25,6 +25,12 @@ bindsym $mod+Shift+m exec yaswitch apply --theme ~/.config/yaswitch/themes/nord
 
 `yaswitch pick` opens a Quickshell overlay. Without Quickshell it uses fuzzel,
 then rofi. Closing it without choosing changes nothing.
+
+Pressing the shortcut again closes the overlay, except in the first second, so an
+impatient double press does not. Keep `--no-repeat` in your own binding, or holding
+the keys opens and closes it in a loop.
+
+If an app could not be reloaded, or none is wired up yet, a notification says so.
 
 If nothing opens:
 
