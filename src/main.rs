@@ -15,7 +15,7 @@ use yaswitch::core::result::{ReasonCode, YaswitchError};
 use yaswitch::core::themes::discover_themes;
 use yaswitch::library::{create_theme_from_wallpaper, install_starter_themes};
 use yaswitch::palette::generator::generate_palette_from_wallpaper;
-use yaswitch::ui::launcher::pick_theme;
+use yaswitch::ui::launcher::{notify_failure, pick_theme};
 
 const USAGE: &str = "\
 yaswitch - Sway theme switcher
@@ -40,7 +40,7 @@ options:
   --dry-run       resolve everything, write nothing
   --diff          print a unified diff of every file that would change
   --no-reload     skip the reload step
-  --launcher <x>  picker to use: fuzzel or rofi
+  --launcher <x>  picker to use: quickshell, fuzzel or rofi
   --json          machine-readable report
 ";
 
@@ -282,6 +282,10 @@ fn cmd_list(args: &[String]) -> Result<(), YaswitchError> {
 }
 
 fn cmd_pick(args: &[String]) -> Result<(), YaswitchError> {
+    run_pick(args).inspect_err(notify_failure)
+}
+
+fn run_pick(args: &[String]) -> Result<(), YaswitchError> {
     let flags = parse_flags(args)?;
     let paths = runtime_paths_for(&flags)?;
     let themes_root = paths.config_dir.join("themes");
@@ -297,7 +301,7 @@ fn cmd_pick(args: &[String]) -> Result<(), YaswitchError> {
         ));
     }
 
-    let Some(theme) = pick_theme(&themes, flags.launcher.as_deref())? else {
+    let Some(theme) = pick_theme(&themes, flags.launcher.as_deref(), &paths.cache_dir)? else {
         return Ok(());
     };
 
