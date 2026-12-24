@@ -11,6 +11,8 @@ use yaswitch::core::paths::resolve_runtime_paths;
 use yaswitch::core::planner::{build_preflight_plan, PlannerOptions};
 use yaswitch::core::report::report_to_json;
 use yaswitch::core::result::ReasonCode;
+use yaswitch::core::themes::discover_themes;
+use yaswitch::ui::launcher::pick_theme;
 use yaswitch::palette::generator::generate_palette_from_wallpaper;
 
 fn main() -> ExitCode {
@@ -18,6 +20,29 @@ fn main() -> ExitCode {
     let _ = args.next();
 
     match args.next().as_deref() {
+        Some("list") => {
+            let json = args.any(|arg| arg == "--json");
+            let paths = match resolve_runtime_paths() { Ok(p) => p, Err(e) => { eprintln!("{e}"); return ExitCode::from(1); } };
+            let themes = match discover_themes(&paths.config_dir.join("themes"), &paths.state_dir.join("cycle_state.json")) { Ok(t) => t, Err(e) => { eprintln!("{e}"); return ExitCode::from(1); } };
+            if json { match serde_json::to_string_pretty(&themes) { Ok(s) => println!("{s}"), Err(e) => { eprintln!("{e}"); return ExitCode::from(1); } } }
+            else { for t in themes { println!("{} {}", if t.active { "●" } else { "○" }, t.name); } }
+            ExitCode::SUCCESS
+        }
+        Some("pick") => {
+            let launcher = args.skip(1).find_map(|arg| arg.strip_prefix("--launcher=").map(str::to_owned)).unwrap_or_else(|| "fuzzel".into());
+            let paths = match resolve_runtime_paths() { Ok(p) => p, Err(e) => { eprintln!("{e}"); return ExitCode::from(1); } };
+            let themes = match discover_themes(&paths.config_dir.join("themes"), &paths.state_dir.join("cycle_state.json")) { Ok(t) if !t.is_empty() => t, Ok(_) => { eprintln!("no valid themes found"); return ExitCode::from(1); }, Err(e) => { eprintln!("{e}"); return ExitCode::from(1); } };
+            let names: Vec<_> = themes.iter().map(|t| {
+                let preview = std::fs::File::open(&t.wallpaper).ok().and_then(|mut f| { use std::io::Read; let mut header=[0u8;12]; f.read_exact(&mut header).ok()?; let valid=header.starts_with(b"\x89PNG\r\n\x1a\n") || header.starts_with(b"\xff\xd8\xff") || &header[0..4]==b"RIFF"; valid.then(|| t.wallpaper.to_string_lossy().into_owned()) });
+                (format!("{} {}", if t.active { "●" } else { "○" }, t.name), preview)
+            }).collect();
+            let selected = match pick_theme(&names, &launcher) { Ok(Some(v)) => v.split('\0').next().unwrap_or(&v).trim().to_owned(), Ok(None) => return ExitCode::SUCCESS, Err(e) => { eprintln!("{e}"); return ExitCode::from(1); } };
+            if let Some(theme) = themes.iter().find(|t| format!("{} {}", if t.active { "●" } else { "○" }, t.name) == selected) {
+                let options = PlannerOptions { theme_dir: theme.path.to_string_lossy().into_owned(), compositor: Some(resolve_compositor(None)), target_filter: None, dry_run: false };
+                match apply_with_cli_adapter(&options) { Ok(_) => match write_cycle_state(&paths.state_dir.join("cycle_state.json"), &theme.path) { Ok(()) => println!("applied {}", theme.name), Err(e) => { eprintln!("{e}"); return ExitCode::from(1); } }, Err(e) => { eprintln!("{e}"); return ExitCode::from(1); } }
+            }
+            ExitCode::SUCCESS
+        }
         Some("doctor") => {
             if matches!(args.next().as_deref(), Some("--json")) {
                 match yaswitch::core::paths::resolve_runtime_paths() {
@@ -293,7 +318,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage:\n  yaswitch doctor --json\n  yaswitch validate-theme <path>\n  yaswitch apply --theme <path> [--compositor <name>] [--target <id>] [--dry-run] [--json]\n  yaswitch cycle [--compositor <name>] [--dry-run] [--json]\n  yaswitch install-shortcut [--compositor sway]\n  yaswitch palette --wallpaper <path> [--json]"
+                "usage:\n  yaswitch list [--json]\n  yaswitch pick [--launcher=fuzzel|rofi|dmenu]\n  yaswitch doctor --json\n  yaswitch validate-theme <path>\n  yaswitch apply --theme <path> [--compositor <name>] [--target <id>] [--dry-run] [--json]\n  yaswitch cycle [--compositor <name>] [--dry-run] [--json]\n  yaswitch install-shortcut [--compositor sway]\n  yaswitch palette --wallpaper <path> [--json]"
             );
             ExitCode::SUCCESS
         }

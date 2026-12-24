@@ -10,6 +10,7 @@ pub mod core {
     pub mod result;
     pub mod template_engine;
     pub mod theme_spec;
+    pub mod themes;
     pub mod transaction;
 }
 
@@ -43,6 +44,7 @@ pub mod palette {
 
 pub mod ui {
     pub mod diagnostics;
+    pub mod launcher;
 }
 
 #[must_use]

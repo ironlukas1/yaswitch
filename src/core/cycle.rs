@@ -126,7 +126,7 @@ pub fn install_cycle_shortcut(
     let file = shortcut_dir.join("sway-cycle.conf");
     let content = r#"# yaswitch generated shortcut
 # Include this from your sway config: include ~/.config/yaswitch/shortcuts/sway-cycle.conf
-bindsym Mod1+Tab exec yaswitch cycle --compositor sway --json
+bindsym Mod1+Tab exec yaswitch pick --launcher=fuzzel
 "#;
 
     std::fs::write(&file, content).map_err(|error| {
