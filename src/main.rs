@@ -15,6 +15,7 @@ use yaswitch::core::planner::{PlannerOptions, build_preflight_plan};
 use yaswitch::core::report::report_to_json;
 use yaswitch::core::result::{ReasonCode, YaswitchError};
 use yaswitch::core::themes::discover_themes;
+use yaswitch::library::{create_theme_from_wallpaper, install_starter_themes};
 use yaswitch::palette::generator::generate_palette_from_wallpaper;
 use yaswitch::ui::launcher::pick_theme;
 
@@ -29,6 +30,9 @@ usage:
   yaswitch bootstrap [options]              wire each app's config up to yaswitch (run once)
   yaswitch doctor [--json] [--root <dir>]   show resolved paths and per-app status
   yaswitch validate-theme <path>            check a theme against the schema
+  yaswitch install-themes [--root <dir>]    add the starter themes, keeping any you already have
+  yaswitch new --wallpaper <image> [--name <name>] [--root <dir>]
+                                            make a theme from a PNG, JPEG or WebP picture
   yaswitch install-shortcut [--root <dir>]  write the sway cycle keybinding include
   yaswitch palette --wallpaper <path>       derive a palette from an image
 
@@ -56,6 +60,8 @@ fn main() -> ExitCode {
         Some("doctor") => cmd_doctor(rest),
         Some("validate-theme") => cmd_validate_theme(rest),
         Some("install-shortcut") => cmd_install_shortcut(rest),
+        Some("install-themes") => cmd_install_themes(rest),
+        Some("new") => cmd_new(rest),
         Some("palette") => cmd_palette(rest),
         Some("--help" | "-h" | "help") | None => {
             print!("{USAGE}");
@@ -83,6 +89,7 @@ struct Flags {
     root: Option<PathBuf>,
     only: Option<String>,
     wallpaper: Option<String>,
+    name: Option<String>,
     launcher: Option<String>,
     dry_run: bool,
     diff: bool,
@@ -110,6 +117,7 @@ fn parse_flags(args: &[String]) -> Result<Flags, YaswitchError> {
             "--root" => flags.root = Some(PathBuf::from(value("--root")?)),
             "--only" => flags.only = Some(value("--only")?),
             "--wallpaper" => flags.wallpaper = Some(value("--wallpaper")?),
+            "--name" => flags.name = Some(value("--name")?),
             "--launcher" => flags.launcher = Some(value("--launcher")?),
             "--dry-run" => flags.dry_run = true,
             "--diff" => flags.diff = true,
@@ -429,6 +437,41 @@ fn cmd_install_shortcut(args: &[String]) -> Result<(), YaswitchError> {
     let path = install_cycle_shortcut(&paths.config_dir)?;
     println!("installed shortcut config: {}", path.display());
     println!("add to your sway config:  include {}", path.display());
+    Ok(())
+}
+
+fn cmd_install_themes(args: &[String]) -> Result<(), YaswitchError> {
+    let flags = parse_flags(args)?;
+    let themes_root = runtime_paths_for(&flags)?.config_dir.join("themes");
+    for (slug, installed) in install_starter_themes(&themes_root)? {
+        println!(
+            "{} {slug}",
+            if installed {
+                "installed    "
+            } else {
+                "kept existing"
+            }
+        );
+    }
+    println!("themes are in {}", themes_root.display());
+    Ok(())
+}
+
+fn cmd_new(args: &[String]) -> Result<(), YaswitchError> {
+    let flags = parse_flags(args)?;
+    let wallpaper = flags.wallpaper.as_deref().ok_or_else(|| {
+        YaswitchError::new(
+            ReasonCode::WallpaperPathMissing,
+            "missing --wallpaper <image>",
+        )
+    })?;
+    let themes_root = runtime_paths_for(&flags)?.config_dir.join("themes");
+    let theme = create_theme_from_wallpaper(
+        &themes_root,
+        std::path::Path::new(wallpaper),
+        flags.name.as_deref(),
+    )?;
+    println!("created {}", theme.display());
     Ok(())
 }
 

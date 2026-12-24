@@ -27,6 +27,8 @@ pub mod palette {
     pub mod generator;
 }
 
+pub mod library;
+
 pub mod ui {
     pub mod diagnostics;
     pub mod launcher;

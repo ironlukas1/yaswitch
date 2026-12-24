@@ -1,0 +1,22 @@
+schema_version: 1
+theme_name: Tokyo Night
+palette:
+  base00: "#1A1B26"
+  base01: "#16161E"
+  base02: "#292E42"
+  base03: "#565F89"
+  base04: "#737AA2"
+  base05: "#C0CAF5"
+  base06: "#C0CAF5"
+  base07: "#C0CAF5"
+  base08: "#F7768E"
+  base09: "#FF9E64"
+  base0A: "#E0AF68"
+  base0B: "#9ECE6A"
+  base0C: "#7DCFFF"
+  base0D: "#7AA2F7"
+  base0E: "#BB9AF7"
+  base0F: "#DB4B4B"
+wallpaper:
+  path: "wallpaper.jpg"
+  mode: fill

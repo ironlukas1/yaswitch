@@ -21,19 +21,31 @@ pub fn generate_palette_from_wallpaper(path: &Path) -> Result<GeneratedPalette, 
         )
     })?;
 
-    let image = image::load_from_memory(&bytes).map_err(|error| {
-        YaswitchError::new(
+    generate_palette_from_bytes(&bytes, path)
+}
+
+/// `path` only names the picture in error messages.
+pub fn generate_palette_from_bytes(
+    bytes: &[u8],
+    path: &Path,
+) -> Result<GeneratedPalette, YaswitchError> {
+    let image = image::load_from_memory(bytes).map_err(|error| match error {
+        image::ImageError::Unsupported(_) => YaswitchError::new(
+            ReasonCode::WallpaperUnsupportedFormat,
+            format!(
+                "{} is not a PNG, JPEG or WebP image; convert it to one of those first",
+                path.display()
+            ),
+        ),
+        error => YaswitchError::new(
             ReasonCode::WallpaperDecodeFailed,
             format!("failed decoding wallpaper {}: {error}", path.display()),
-        )
+        ),
     })?;
 
-    let hash = stable_hash_bytes(&bytes);
-    let colors = palette_from_image(&image.to_rgb8());
-
     Ok(GeneratedPalette {
-        wallpaper_hash: hash,
-        colors,
+        wallpaper_hash: stable_hash_bytes(bytes),
+        colors: palette_from_image(&image.to_rgb8()),
     })
 }
 
@@ -89,8 +101,17 @@ pub fn write_palette_cache(
 
 type Rgb = [f32; 3]; // channels in 0.0..=1.0
 
-/// Hues base16 expects for base08..base0F: red, orange, yellow, green, cyan, blue, magenta, brown.
-const ACCENT_HUES: [f32; 8] = [0.0, 30.0, 55.0, 120.0, 180.0, 215.0, 290.0, 20.0];
+/// Hue base16 expects for base08..base0E (red, orange, yellow, green, cyan, blue, magenta) and how
+/// far the wallpaper may pull it. The pulls are small enough that neighbours never meet.
+const ACCENT_HUES: [(f32, f32); 7] = [
+    (0.0, 5.0),
+    (30.0, 5.0),
+    (55.0, 5.0),
+    (120.0, 25.0),
+    (180.0, 5.0),
+    (215.0, 10.0),
+    (290.0, 20.0),
+];
 /// Lightness ramp for base00..base07, from background to brightest foreground.
 const RAMP: [f32; 8] = [0.0, 0.08, 0.16, 0.32, 0.55, 0.75, 0.88, 1.0];
 
@@ -102,13 +123,14 @@ pub fn palette_from_image(image: &image::RgbImage) -> Vec<String> {
     let by_luma = |a: &&Rgb, b: &&Rgb| luma(**a).total_cmp(&luma(**b));
     let darkest = dominant.iter().min_by(by_luma).copied().unwrap_or([0.5; 3]);
     let lightest = dominant.iter().max_by(by_luma).copied().unwrap_or([0.5; 3]);
-    let background = darken_to(darkest, 0.10);
-    let foreground = lighten_to(lightest, 0.85);
+    // Only tint these two: a fully saturated background or text colour is unreadable.
+    let background = darken_to(limit_saturation(darkest, 0.6), 0.10);
+    let foreground = lighten_to(limit_saturation(lightest, 0.15), 0.85);
 
     let accents: Vec<Rgb> = dominant
         .iter()
         .copied()
-        .filter(|c| saturation(*c) > 0.25)
+        .filter(|c| saturation(*c) > 0.25 && max3(*c) > 0.15) // near-black has no visible hue
         .collect();
     let (mean_s, mean_v) = if accents.is_empty() {
         (0.55, 0.85)
@@ -121,25 +143,25 @@ pub fn palette_from_image(image: &image::RgbImage) -> Vec<String> {
     };
 
     let ramp = RAMP.iter().map(|t| mix(background, foreground, *t));
-    let accent_slots = ACCENT_HUES.iter().enumerate().map(|(slot, target)| {
-        // Use the wallpaper's own colour near this hue; invent one only if it has none.
-        let found = accents
+    let accent_slots = ACCENT_HUES.iter().map(|&(target, pull)| {
+        // Follow the wallpaper's own colour near this hue; invent one only if it has none.
+        let (h, s, v) = accents
             .iter()
-            .copied()
-            .filter(|c| hue_distance(hue(*c), *target) <= 25.0)
-            .min_by(|a, b| {
-                hue_distance(hue(*a), *target).total_cmp(&hue_distance(hue(*b), *target))
+            .map(|c| (hue_offset(hue(*c), target), saturation(*c), max3(*c)))
+            .filter(|(offset, ..)| offset.abs() <= 30.0)
+            .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
+            .map_or((target, mean_s, mean_v), |(offset, s, v)| {
+                (target + offset.clamp(-pull, pull), s, v)
             });
-        let value = if slot == 7 {
-            0.65
-        } else {
-            mean_v.clamp(0.7, 0.95)
-        };
-        let color = found.unwrap_or_else(|| hsv_to_rgb(*target, mean_s.clamp(0.35, 0.8), value));
-        lighten_to(color, 0.35) // stay readable on the dark background
+        let color = hsv_to_rgb(h, s.clamp(0.5, 0.9), v.clamp(0.75, 0.95));
+        lighten_until_contrast(color, background, 4.5)
     });
+    let brown = lighten_until_contrast(hsv_to_rgb(22.0, 0.65, 0.62), background, 3.0);
 
-    ramp.chain(accent_slots).map(to_hex).collect()
+    ramp.chain(accent_slots)
+        .chain([brown])
+        .map(to_hex)
+        .collect()
 }
 
 /// Most common colours, coarsely bucketed (4 bits per channel) and with near-duplicates merged.
@@ -214,6 +236,29 @@ fn lighten_to(c: Rgb, min_luma: f32) -> Rgb {
     }
 }
 
+/// Mixes towards white in small steps until the WCAG contrast against `background` is reached.
+fn lighten_until_contrast(c: Rgb, background: Rgb, ratio: f32) -> Rgb {
+    let needed = (relative_luminance(background) + 0.05) * ratio - 0.05;
+    (0..=50)
+        .map(|step| mix(c, [1.0; 3], step as f32 / 50.0))
+        .find(|lighter| relative_luminance(*lighter) >= needed)
+        .unwrap_or([1.0; 3])
+}
+
+fn relative_luminance(c: Rgb) -> f32 {
+    luma(c.map(|v| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }))
+}
+
+fn limit_saturation(c: Rgb, max: f32) -> Rgb {
+    hsv_to_rgb(hue(c), saturation(c).min(max), max3(c))
+}
+
 fn distance(a: Rgb, b: Rgb) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
@@ -248,9 +293,9 @@ fn hue(c: Rgb) -> f32 {
     h * 60.0
 }
 
-fn hue_distance(a: f32, b: f32) -> f32 {
-    let d = (a - b).abs() % 360.0;
-    d.min(360.0 - d)
+/// Signed shortest way round the hue circle from `target` to `h`, in -180.0..180.0.
+fn hue_offset(h: f32, target: f32) -> f32 {
+    (h - target + 180.0).rem_euclid(360.0) - 180.0
 }
 
 fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Rgb {
