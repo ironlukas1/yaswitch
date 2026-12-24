@@ -4,15 +4,17 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use yaswitch::apps::registry;
-use yaswitch::core::cycle::{active_theme_index, install_cycle_shortcut, list_theme_dirs};
+use yaswitch::core::cycle::{active_theme_index, list_theme_dirs};
 use yaswitch::core::executor::{
-    PendingWrite, commit_writes, execute_plan, plan_bootstrap_writes, plan_writes,
+    PendingWrite, commit_writes, execute_plan, plan_bootstrap_writes, plan_shortcut_write,
+    plan_writes,
 };
 use yaswitch::core::paths::{RuntimePaths, resolve_runtime_paths_with_root};
 use yaswitch::core::planner::{ActionStatus, ActionType, PlannerOptions, build_preflight_plan};
 use yaswitch::core::report::report_to_json;
 use yaswitch::core::result::{ReasonCode, YaswitchError};
 use yaswitch::core::themes::discover_themes;
+use yaswitch::core::transaction::{Transaction, lock_cycle};
 use yaswitch::library::{create_theme_from_wallpaper, install_starter_themes};
 use yaswitch::palette::generator::generate_palette_from_wallpaper;
 use yaswitch::ui::launcher::{notify_failure, pick_theme};
@@ -134,6 +136,18 @@ fn parse_flags(args: &[String]) -> Result<Flags, YaswitchError> {
     Ok(flags)
 }
 
+/// Refuse options a command would otherwise ignore: a `--dry-run` that writes or
+/// a `--json` that prints something else is worse than an error.
+fn refuse(command: &str, options: &[(&str, bool)]) -> Result<(), YaswitchError> {
+    match options.iter().find(|(_, given)| *given) {
+        Some((option, _)) => Err(YaswitchError::new(
+            ReasonCode::PlannerInvalidTarget,
+            format!("{command} does not support {option}"),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// `--root` must be absolute so the sandbox check has something to anchor on.
 fn resolve_root(flags: &Flags) -> Result<Option<PathBuf>, YaswitchError> {
     match &flags.root {
@@ -180,6 +194,7 @@ fn print_diffs(writes: &[PendingWrite]) {
 
 fn cmd_apply(args: &[String]) -> Result<(), YaswitchError> {
     let flags = parse_flags(args)?;
+    refuse("--diff", &[("--json", flags.diff && flags.json)])?;
     let theme_dir = flags.theme.clone().ok_or_else(|| {
         YaswitchError::new(ReasonCode::PlannerInvalidTarget, "missing --theme <path>")
     })?;
@@ -218,6 +233,7 @@ fn cmd_apply(args: &[String]) -> Result<(), YaswitchError> {
 
 fn cmd_cycle(args: &[String]) -> Result<(), YaswitchError> {
     let flags = parse_flags(args)?;
+    refuse("--diff", &[("--json", flags.diff && flags.json)])?;
     let paths = runtime_paths_for(&flags)?;
 
     let themes_root = paths.config_dir.join("themes");
@@ -232,6 +248,11 @@ fn cmd_cycle(args: &[String]) -> Result<(), YaswitchError> {
         ));
     }
 
+    let _lock = if flags.dry_run {
+        None
+    } else {
+        Some(lock_cycle(&paths.state_dir)?)
+    };
     let state_file = paths.state_dir.join("cycle_state.json");
     let next =
         active_theme_index(&state_file, &themes).map_or(0, |index| (index + 1) % themes.len());
@@ -321,6 +342,7 @@ fn run_pick(args: &[String]) -> Result<(), YaswitchError> {
 
 fn cmd_bootstrap(args: &[String]) -> Result<(), YaswitchError> {
     let flags = parse_flags(args)?;
+    refuse("bootstrap", &[("--json", flags.json)])?;
     let paths = runtime_paths_for(&flags)?;
 
     // Bootstrap edits config files independently of any theme, so it borrows
@@ -334,6 +356,11 @@ fn cmd_bootstrap(args: &[String]) -> Result<(), YaswitchError> {
         home: paths.home.clone(),
     };
 
+    // Undo an interrupted run before planning. Otherwise its half-done edits
+    // look finished here and are only reverted once the commit begins.
+    if !flags.dry_run {
+        Transaction::begin(&paths.state_dir)?.commit(false)?;
+    }
     let writes = plan_bootstrap_writes(&options)?;
 
     if flags.diff {
@@ -433,6 +460,7 @@ fn cmd_doctor(args: &[String]) -> Result<(), YaswitchError> {
 
 fn cmd_validate_theme(args: &[String]) -> Result<(), YaswitchError> {
     let flags = parse_flags(args)?;
+    refuse("validate-theme", &[("--json", flags.json)])?;
     let theme_dir = flags
         .theme
         .clone()
@@ -451,15 +479,30 @@ fn cmd_validate_theme(args: &[String]) -> Result<(), YaswitchError> {
 
 fn cmd_install_shortcut(args: &[String]) -> Result<(), YaswitchError> {
     let flags = parse_flags(args)?;
+    refuse(
+        "install-shortcut",
+        &[("--dry-run", flags.dry_run), ("--json", flags.json)],
+    )?;
     let paths = runtime_paths_for(&flags)?;
-    let path = install_cycle_shortcut(&paths.config_dir)?;
-    println!("installed shortcut config: {}", path.display());
-    println!("add to your sway config:  include {}", path.display());
+    let write = plan_shortcut_write(&paths.config_dir)?;
+    let path = write.path.display().to_string();
+    commit_writes(
+        &[write],
+        &paths.state_dir,
+        &paths.allowed_roots(),
+        &paths.home,
+    )?;
+    println!("installed shortcut config: {path}");
+    println!("add to your sway config:  include {path}");
     Ok(())
 }
 
 fn cmd_install_themes(args: &[String]) -> Result<(), YaswitchError> {
     let flags = parse_flags(args)?;
+    refuse(
+        "install-themes",
+        &[("--dry-run", flags.dry_run), ("--json", flags.json)],
+    )?;
     let themes_root = runtime_paths_for(&flags)?.config_dir.join("themes");
     for (slug, installed) in install_starter_themes(&themes_root)? {
         println!(
@@ -477,6 +520,10 @@ fn cmd_install_themes(args: &[String]) -> Result<(), YaswitchError> {
 
 fn cmd_new(args: &[String]) -> Result<(), YaswitchError> {
     let flags = parse_flags(args)?;
+    refuse(
+        "new",
+        &[("--dry-run", flags.dry_run), ("--json", flags.json)],
+    )?;
     let wallpaper = flags.wallpaper.as_deref().ok_or_else(|| {
         YaswitchError::new(
             ReasonCode::WallpaperPathMissing,

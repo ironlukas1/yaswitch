@@ -208,6 +208,20 @@ fn a_sandboxed_run_never_sets_the_desktop_preference() {
     assert_eq!(action.action_type, ActionType::SafeSkip);
 }
 
+/// `--root /srv/http` names the home of a passwd entry, but not of this desktop.
+#[test]
+fn another_accounts_home_is_not_this_login_home() {
+    let me = std::os::unix::fs::MetadataExt::uid(&fs::metadata("/proc/self").unwrap());
+    for entry in fs::read_to_string("/etc/passwd").unwrap().lines() {
+        let fields: Vec<&str> = entry.split(':').collect();
+        assert_eq!(
+            is_login_home(Path::new(fields[5])),
+            fields[2] == me.to_string(),
+            "{entry}"
+        );
+    }
+}
+
 #[test]
 fn sway_accepts_the_config() {
     let (home, _) = themed_home("check-sway", "#123456");

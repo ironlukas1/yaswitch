@@ -4,6 +4,7 @@
 //! keeps its config and what a themed config looks like. Apply walks the whole
 //! table, so a theme never names its targets.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use crate::core::template_engine::{CommentStyle, has_managed_block, read_config_key};
@@ -139,16 +140,20 @@ impl AppSpec {
     }
 }
 
-/// Whether `home` is a user's login home rather than a `--root` or temp one.
+/// Whether `home` is this user's login home rather than a `--root` or temp one.
 /// The settings daemon behind the session bus belongs to the login home, so
 /// checking `$HOME` would not protect the desktop from a redirected run.
 ///
 /// shortcut: only knows /etc/passwd users, use getpwuid for LDAP or homed homes.
 #[must_use]
 pub fn is_login_home(home: &Path) -> bool {
+    let Ok(own_uid) = std::fs::metadata("/proc/self").map(|own| own.uid().to_string()) else {
+        return false;
+    };
     std::fs::read_to_string("/etc/passwd").is_ok_and(|passwd| {
         passwd
             .lines()
+            .filter(|line| line.split(':').nth(2) == Some(own_uid.as_str()))
             .filter_map(|line| line.split(':').nth(5))
             .any(|entry| Path::new(entry) == home)
     })

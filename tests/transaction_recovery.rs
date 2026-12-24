@@ -143,6 +143,65 @@ fn a_damaged_journal_does_not_block_new_transactions() {
     assert!(tx_root.exists());
 }
 
+#[test]
+fn a_journal_copied_with_its_state_directory_is_not_replayed() {
+    let root = temp_test_root("copied-journal");
+    let state_root = root.join("state");
+    let target = root.join("kitty.conf");
+    fs::write(&target, "before").expect("expected baseline");
+    crash_after_writing(&state_root, &target, "in-flight");
+
+    // What `cp -a ~ sandbox` leaves: absolute paths that still name the original.
+    let copy = root.join("copy");
+    let copied = std::process::Command::new("cp")
+        .arg("-a")
+        .args([&state_root, &copy])
+        .status()
+        .expect("expected cp");
+    assert!(copied.success());
+
+    Transaction::begin(&copy).expect("expected a clean start");
+    assert_eq!(
+        fs::read_to_string(&target).expect("expected target"),
+        "in-flight"
+    );
+
+    Transaction::begin(&state_root).expect("expected recovery");
+    assert_eq!(
+        fs::read_to_string(&target).expect("expected target"),
+        "before"
+    );
+}
+
+#[test]
+fn one_file_that_cannot_be_restored_blocks_neither_the_others_nor_later_runs() {
+    let root = temp_test_root("missing-backup");
+    let state_root = root.join("state");
+    let (first, second) = (root.join("first.conf"), root.join("second.conf"));
+    let mut tx = Transaction::begin(&state_root).expect("expected transaction to begin");
+    for target in [&first, &second] {
+        fs::write(target, "before").expect("expected baseline");
+        tx.write_file_atomic(target, "in-flight")
+            .expect("expected write");
+    }
+    drop(tx);
+    let tx_root = fs::read_dir(state_root.join("transactions"))
+        .expect("expected transactions")
+        .flatten()
+        .next()
+        .expect("expected one transaction")
+        .path();
+    fs::remove_file(tx_root.join("backups/1.bak")).expect("expected backup removal");
+
+    Transaction::begin(&state_root).expect("expected a clean start");
+
+    assert_eq!(
+        fs::read_to_string(&first).expect("expected target"),
+        "before"
+    );
+    assert!(tx_root.join("backups/0.bak").exists());
+}
+
 fn temp_test_root(suffix: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "yaswitch-transaction-tests-{}-{}",

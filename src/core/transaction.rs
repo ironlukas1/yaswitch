@@ -21,6 +21,10 @@ struct JournalEntry {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct TransactionJournal {
+    /// Where this journal was written. A copy of the state directory still names
+    /// the original's files, so a journal found elsewhere is not acted on.
+    #[serde(default)]
+    root: PathBuf,
     entries: Vec<JournalEntry>,
     /// Set once nothing is left to undo.
     committed: bool,
@@ -40,9 +44,7 @@ impl Transaction {
     /// Take the apply lock, undo whatever an interrupted run left half done,
     /// and start a new transaction.
     pub fn begin(state_root: &Path) -> Result<Self, YaswitchError> {
-        let lock_root = state_root.join("locks");
-        fs::create_dir_all(&lock_root).map_err(io_failed("creating", &lock_root))?;
-        let lock = acquire_lock(&lock_root.join("apply.lock"))?;
+        let lock = acquire_lock(state_root, "apply.lock")?;
 
         let transactions = state_root.join("transactions");
         fs::create_dir_all(&transactions).map_err(io_failed("creating", &transactions))?;
@@ -57,11 +59,12 @@ impl Transaction {
             .map_err(io_failed("creating", &root))?;
 
         let tx = Self {
-            root,
             journal: TransactionJournal {
+                root: real_path(&root)?,
                 entries: Vec::new(),
                 committed: false,
             },
+            root,
             _lock: lock,
         };
         persist_journal(&tx.root, &tx.journal)?;
@@ -165,11 +168,16 @@ fn recover_interrupted(transactions: &Path) -> Result<(), YaswitchError> {
                 continue;
             }
         };
-        if journal.committed {
+        if journal.committed || journal.root != real_path(&root)? {
             continue;
         }
 
-        undo(&journal)?;
+        if let Err(error) = undo(&journal) {
+            eprintln!(
+                "warning: could not fully undo an interrupted run: {error}; the originals are in {}",
+                root.join("backups").display()
+            );
+        }
         journal.committed = true;
         persist_journal(&root, &journal)?;
     }
@@ -177,30 +185,39 @@ fn recover_interrupted(transactions: &Path) -> Result<(), YaswitchError> {
     Ok(())
 }
 
+/// Restore every file that can be restored, then report the first failure.
 fn undo(journal: &TransactionJournal) -> Result<(), YaswitchError> {
+    let mut result = Ok(());
     for entry in journal.entries.iter().rev() {
-        let target = &entry.target_path;
-        let Some(written) = &entry.written else {
-            continue;
-        };
-        match fs::read(target) {
-            Ok(current) if current == written.as_bytes() => {}
-            Ok(_) => continue,
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
-            Err(error) => return Err(io_failed("reading", target)(error)),
-        }
+        result = result.and(undo_entry(entry));
+    }
+    result
+}
 
-        match &entry.backup_path {
-            Some(backup) => fs::read(backup).and_then(|original| {
-                let permissions = fs::metadata(backup)?.permissions();
-                replace_file(target, &original, Some(permissions))
-            }),
-            None => fs::remove_file(target),
-        }
-        .map_err(io_failed("restoring", target))?;
+fn undo_entry(entry: &JournalEntry) -> Result<(), YaswitchError> {
+    let target = &entry.target_path;
+    let Some(written) = &entry.written else {
+        return Ok(());
+    };
+    match fs::read(target) {
+        Ok(current) if current == written.as_bytes() => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(io_failed("reading", target)(error)),
     }
 
-    Ok(())
+    match &entry.backup_path {
+        Some(backup) => fs::read(backup).and_then(|original| {
+            let permissions = fs::metadata(backup)?.permissions();
+            replace_file(target, &original, Some(permissions))
+        }),
+        None => fs::remove_file(target),
+    }
+    .map_err(io_failed("restoring", target))
+}
+
+fn real_path(path: &Path) -> Result<PathBuf, YaswitchError> {
+    fs::canonicalize(path).map_err(io_failed("resolving", path))
 }
 
 /// Write a sibling temporary file, then rename it into place.
@@ -242,7 +259,16 @@ fn replace_file(target: &Path, content: &[u8], permissions: Option<Permissions>)
 const LOCK_WAIT: Duration = Duration::from_millis(1500);
 const LOCK_POLL: Duration = Duration::from_millis(20);
 
-fn acquire_lock(lock_path: &Path) -> Result<File, YaswitchError> {
+/// Held by a cycle from reading the active theme until it is done, so that
+/// presses in quick succession each advance one theme.
+pub fn lock_cycle(state_root: &Path) -> Result<File, YaswitchError> {
+    acquire_lock(state_root, "cycle.lock")
+}
+
+fn acquire_lock(state_root: &Path, name: &str) -> Result<File, YaswitchError> {
+    let lock_root = state_root.join("locks");
+    fs::create_dir_all(&lock_root).map_err(io_failed("creating", &lock_root))?;
+    let lock_path = &lock_root.join(name);
     let file = OpenOptions::new()
         .write(true)
         .create(true)

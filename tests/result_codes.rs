@@ -30,10 +30,6 @@ fn new_cycle_and_shortcut_reason_codes_are_stable() {
         "THEME_CYCLE_STATE_IO_FAILED"
     );
     assert_eq!(
-        ReasonCode::ShortcutInstallFailed.as_str(),
-        "SHORTCUT_INSTALL_FAILED"
-    );
-    assert_eq!(
         ReasonCode::TransactionLockBusy.as_str(),
         "TRANSACTION_LOCK_BUSY"
     );

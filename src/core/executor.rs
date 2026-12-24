@@ -1,12 +1,13 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::apps::registry::{AppSpec, Bootstrap, Reload, is_login_home};
-use crate::core::cycle::write_cycle_state;
+use crate::core::cycle::{CYCLE_SHORTCUT, cycle_state_json};
 use crate::core::diff::unified_diff;
 use crate::core::paths::ensure_path_within_allowed_roots;
 use crate::core::planner::{ActionType, PlannerOptions, PreflightPlan, selected_apps};
@@ -131,6 +132,18 @@ pub fn plan_bootstrap_writes(options: &PlannerOptions) -> Result<Vec<PendingWrit
     }
 
     Ok(writes)
+}
+
+/// The sway keybinding include. It goes through a transaction like any config,
+/// so a copy the user has edited is backed up first.
+pub fn plan_shortcut_write(config_dir: &Path) -> Result<PendingWrite, YaswitchError> {
+    let path = config_dir.join("shortcuts/sway-cycle.conf");
+    Ok(PendingWrite {
+        app_id: "sway".to_string(),
+        before: read_existing(&path)?,
+        path,
+        after: CYCLE_SHORTCUT.to_string(),
+    })
 }
 
 /// A valid, colour-free stand-in so the include resolves before the first apply.
@@ -261,9 +274,9 @@ pub fn execute_plan(
     in_transaction(state_root, false, |tx| {
         let writes = plan_writes(plan, options)?;
         write_all(tx, &writes, allowed_roots, &options.home)?;
-        write_cycle_state(
+        tx.write_file_atomic(
             &state_root.join("cycle_state.json"),
-            Path::new(&options.theme_dir),
+            &cycle_state_json(Path::new(&options.theme_dir))?,
         )
     })?;
 
@@ -429,12 +442,28 @@ fn replay_sway_directives(payload_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Signal every process named `name` whose `$HOME` is `home`, and report how
-/// many were signalled. Zero is not a failure: the app simply is not running.
+/// Signal every process of this user named `name` whose `$HOME` is `home`, and
+/// report how many were signalled. Zero is not a failure: the app simply is not
+/// running. One that cannot be signalled is reported after the others were.
+///
+/// A process that neither catches nor blocks the signal is skipped, because it
+/// would be terminated. That is any app still starting up, and also Python
+/// kittens and `kitty --single-instance` clients, which are all named `kitty`.
 ///
 /// Public so the isolation guarantee can be tested directly.
 pub fn signal_processes(name: &str, signal: &str, home: &Path) -> std::io::Result<usize> {
+    let number = match signal {
+        "USR1" => 10,
+        "USR2" => 12,
+        other => {
+            return Err(std::io::Error::other(format!(
+                "unsupported signal '{other}'"
+            )));
+        }
+    };
+    let own_uid = fs::metadata("/proc/self")?.uid().to_string();
     let mut signalled = 0;
+    let mut failure = None;
 
     for entry in fs::read_dir("/proc")? {
         let Ok(entry) = entry else { continue };
@@ -451,12 +480,19 @@ pub fn signal_processes(name: &str, signal: &str, home: &Path) -> std::io::Resul
             _ => continue,
         }
 
-        // environ is also unreadable for our own binaries with file
-        // capabilities, such as btop. Those are taken to belong to the login
-        // home; `kill` refuses for other users' processes.
-        let environ = fs::read(path.join("environ"));
-        let is_ours = match &environ {
-            Ok(environ) => environ_home_is(environ, home),
+        let Ok(status) = fs::read_to_string(path.join("status")) else {
+            continue;
+        };
+        if status_field(&status, "Uid:") != Some(own_uid.as_str())
+            || !survives_signal(&status, number)
+        {
+            continue;
+        }
+
+        // environ is unreadable for binaries with file capabilities, such as
+        // btop. Those are taken to belong to the login home.
+        let is_ours = match fs::read(path.join("environ")) {
+            Ok(environ) => environ_home_is(&environ, home),
             Err(_) => is_login_home(home),
         };
         if !is_ours {
@@ -466,13 +502,32 @@ pub fn signal_processes(name: &str, signal: &str, home: &Path) -> std::io::Resul
         let pid = entry.file_name();
         match run_bounded(Command::new("kill").arg(format!("-{signal}")).arg(&pid)) {
             Ok(()) => signalled += 1,
-            // It exited since the scan, or it is another user's after all.
-            Err(_) if environ.is_err() || !path.exists() => {}
-            Err(error) => return Err(std::io::Error::other(error)),
+            // It exited since the scan.
+            Err(_) if !path.exists() => {}
+            Err(error) => failure = Some(std::io::Error::other(error)),
         }
     }
 
-    Ok(signalled)
+    failure.map_or(Ok(signalled), Err)
+}
+
+/// First value of a `/proc/<pid>/status` line.
+fn status_field<'a>(status: &'a str, field: &str) -> Option<&'a str> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix(field))?
+        .split_whitespace()
+        .next()
+}
+
+/// Whether the process blocks, ignores or handles the signal. Kitty blocks it
+/// and reads it from a signalfd.
+fn survives_signal(status: &str, number: u32) -> bool {
+    ["SigBlk:", "SigIgn:", "SigCgt:"].iter().any(|field| {
+        status_field(status, field)
+            .and_then(|mask| u64::from_str_radix(mask, 16).ok())
+            .is_some_and(|mask| mask >> (number - 1) & 1 == 1)
+    })
 }
 
 fn environ_home_is(environ: &[u8], home: &Path) -> bool {

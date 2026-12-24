@@ -115,3 +115,21 @@ fn create_symlink_dir(_src: &std::path::Path, _dst: &std::path::Path) -> std::io
         "symlink tests require unix support",
     ))
 }
+
+/// The XDG spec: an empty or relative value counts as unset.
+#[test]
+fn empty_and_relative_xdg_variables_are_ignored() {
+    let home = PathBuf::from("/tmp/yaswitch-home-relative");
+    let env = PathEnv {
+        home: Some(home.clone()),
+        xdg_config_home: Some(PathBuf::from("")),
+        xdg_state_home: Some(PathBuf::from("")),
+        xdg_cache_home: Some(PathBuf::from("cache")),
+    };
+
+    let paths = RuntimePaths::from_env_with_root(&env, None).expect("expected paths");
+
+    assert_eq!(paths.app_config_dir, home.join(".config"));
+    assert_eq!(paths.state_dir, home.join(".local/state/yaswitch"));
+    assert_eq!(paths.cache_dir, home.join(".cache/yaswitch"));
+}

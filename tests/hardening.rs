@@ -480,3 +480,140 @@ fn a_broken_theme_is_skipped_and_named_on_stderr() {
     assert!(stdout.contains("Good"));
     assert!(stderr.contains("bad-yaml") && stderr.contains("no-image"));
 }
+
+// --- commands that take no lock of their own, flags and links ---
+
+#[test]
+fn bootstrap_after_an_interrupted_bootstrap_wires_the_app() {
+    let home = SandboxHome::with_apps("bootstrap-crash", &["kitty"]);
+    let config = home.app_dir("kitty").join("kitty.conf");
+    let wired = "font_size 12\n\n# yaswitch:begin\ninclude yaswitch.conf\n# yaswitch:end\n";
+    let mut tx = yaswitch::core::transaction::Transaction::begin(&home.state_dir())
+        .expect("expected transaction");
+    tx.write_file_atomic(&config, wired)
+        .expect("expected write");
+    drop(tx);
+
+    ok(run(&home, &["bootstrap"]));
+
+    assert_eq!(home.read("kitty/kitty.conf"), wired);
+}
+
+#[test]
+fn simultaneous_cycles_each_advance_one_theme() {
+    let home = SandboxHome::with_apps("cycle-race", &["kitty"]);
+    for slug in ["a", "b", "c", "d", "e", "f"] {
+        write_theme(&themes_dir(&home).join(slug), slug, "#0A0A0A");
+    }
+
+    let runs: Vec<Child> = (0..5)
+        .map(|_| {
+            yaswitch(&home, &["cycle", "--no-reload"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .expect("expected a run")
+        })
+        .collect();
+    for mut run in runs {
+        assert!(run.wait().expect("expected an exit").success());
+    }
+
+    assert_eq!(active_themes(&home), ["e"]);
+}
+
+#[test]
+fn the_active_theme_record_is_replaced_and_never_truncated() {
+    let home = SandboxHome::with_apps("state-atomic", &["kitty"]);
+    let themes = themes_dir(&home);
+    write_theme(&themes.join("a"), "A", "#0A0A0A");
+    write_theme(&themes.join("b"), "B", "#0B0B0B");
+    ok(run(&home, &["cycle", "--no-reload"]));
+    let old = home.root.join("old-state");
+    fs::hard_link(home.state_dir().join("cycle_state.json"), &old).expect("expected link");
+
+    ok(run(&home, &["cycle", "--no-reload"]));
+
+    assert!(
+        fs::read_to_string(old)
+            .expect("expected state")
+            .contains("themes/a")
+    );
+    assert_eq!(active_themes(&home), ["b"]);
+}
+
+#[test]
+fn dry_run_is_refused_by_commands_that_cannot_honour_it() {
+    let home = SandboxHome::new("dry-run-refused");
+    let picture = "tests/fixtures/wallpapers/sample-a.png";
+    for args in [
+        &["install-themes", "--dry-run"][..],
+        &["install-shortcut", "--dry-run"],
+        &["new", "--wallpaper", picture, "--dry-run"],
+    ] {
+        fails_with(run(&home, args), "--dry-run");
+    }
+    assert!(!home.exists("yaswitch"));
+}
+
+#[test]
+fn json_is_refused_where_stdout_would_not_be_one_json_document() {
+    let home = SandboxHome::with_apps("json-refused", &["kitty"]);
+    write_theme(&themes_dir(&home).join("a"), "A", "#0A0A0A");
+    let theme = fixture();
+    for args in [
+        &["apply", "--theme", &theme, "--diff", "--json"][..],
+        &["cycle", "--diff", "--json"],
+        &["bootstrap", "--json"],
+        &["install-themes", "--json"],
+        &["install-shortcut", "--json"],
+        &["validate-theme", &theme, "--json"],
+    ] {
+        let output = run(&home, args);
+        assert!(output.stdout.is_empty(), "{args:?}");
+        fails_with(output, "--json");
+    }
+    assert!(!home.exists("kitty/yaswitch.conf"));
+}
+
+#[test]
+fn a_sandbox_whose_own_directories_link_outside_is_refused() {
+    let outside = SandboxHome::new("own-link-real");
+    for (label, link, args) in [
+        ("themes", ".config/yaswitch/themes", ["install-themes"]),
+        (
+            "shortcuts",
+            ".config/yaswitch/shortcuts",
+            ["install-shortcut"],
+        ),
+    ] {
+        let home = SandboxHome::new(label);
+        let real = outside.root.join(label);
+        fs::create_dir_all(&real).expect("expected dir");
+        fs::create_dir_all(home.config_root().join("yaswitch")).expect("expected dir");
+        symlink(&real, home.root.join(link)).expect("expected symlink");
+
+        fails_with(run(&home, &args), "PATH_OUTSIDE_ALLOWED_ROOT");
+        assert_eq!(fs::read_dir(&real).expect("expected dir").count(), 0);
+    }
+}
+
+#[test]
+fn reinstalling_the_shortcut_keeps_a_backup_of_an_edited_one() {
+    let home = SandboxHome::new("shortcut-edited");
+    ok(run(&home, &["install-shortcut"]));
+    let file = home
+        .config_root()
+        .join("yaswitch/shortcuts/sway-cycle.conf");
+    fs::write(&file, "bindsym Mod4+t exec yaswitch pick\n").expect("expected edit");
+
+    ok(run(&home, &["install-shortcut"]));
+
+    let kept = fs::read_dir(home.state_dir().join("transactions"))
+        .expect("expected transactions")
+        .flatten()
+        .any(|tx| {
+            fs::read_to_string(tx.path().join("backups/0.bak"))
+                .is_ok_and(|text| text.contains("Mod4+t"))
+        });
+    assert!(kept);
+}

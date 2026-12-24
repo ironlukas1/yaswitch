@@ -87,12 +87,7 @@ fn the_sandbox_script_is_executable_and_documented() {
 
 #[test]
 fn shortcut_docs_show_the_generated_binding() {
-    let dir = std::env::temp_dir().join(format!("yaswitch-docs-shortcut-{}", std::process::id()));
-    let file = yaswitch::core::cycle::install_cycle_shortcut(&dir).expect("expected a shortcut");
-    let generated = fs::read_to_string(&file).expect("expected the shortcut file");
-    fs::remove_dir_all(&dir).expect("expected cleanup to work");
-
-    let binding = generated
+    let binding = yaswitch::core::cycle::CYCLE_SHORTCUT
         .lines()
         .find(|line| line.starts_with("bindsym "))
         .expect("expected a binding");
@@ -121,4 +116,44 @@ fn the_sandbox_script_refuses_to_delete_a_directory_it_did_not_create() {
 
     assert!(!status.success());
     assert!(survived);
+}
+
+/// `systemctl --user` finds the user manager through `$XDG_RUNTIME_DIR`, not the
+/// bus, so an `exec` line copied from the real sway config would reach it.
+#[test]
+fn the_nested_session_gets_a_runtime_dir_of_its_own() {
+    let dir = std::env::temp_dir().join(format!("yaswitch-nested-{}", std::process::id()));
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).expect("expected bin dir");
+    for tool in ["dbus-run-session", "sway"] {
+        let file = bin.join(tool);
+        fs::write(
+            &file,
+            "#!/bin/sh\necho \"RUNTIME=$XDG_RUNTIME_DIR WL=$WAYLAND_DISPLAY SOCK=$SWAYSOCK\"\n",
+        )
+        .expect("expected fake tool");
+        fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("expected chmod");
+    }
+
+    let output = Command::new("bash")
+        .args([
+            "-c",
+            ". scripts/sandbox.sh; BIN=true; run_nested_session wayland no",
+        ])
+        .env("YASWITCH_SANDBOX", dir.join("box"))
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("XDG_RUNTIME_DIR", "/run/user/real")
+        .env("WAYLAND_DISPLAY", "wayland-1")
+        .env("SWAYSOCK", "/run/user/real/sway.sock")
+        .output()
+        .expect("expected sandbox.sh to run");
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    fs::remove_dir_all(&dir).expect("expected cleanup to work");
+
+    let expected = format!(
+        "RUNTIME={} WL=/run/user/real/wayland-1 SOCK=",
+        dir.join("box/run").display()
+    );
+    assert!(stdout.lines().any(|line| line == expected), "{stdout}");
 }
