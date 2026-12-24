@@ -55,18 +55,18 @@ fn planner_safe_skips_apps_that_are_not_installed() {
 
 #[test]
 fn planner_marks_apps_without_live_reload_as_safe_skip() {
-    let home = SandboxHome::with_apps("planner-reload", &["kitty", "btop"]);
+    let home = SandboxHome::with_apps("planner-reload", &["kitty", "rofi"]);
     let plan = build_preflight_plan(&options_for(&home)).expect("expected planning to succeed");
 
-    let btop_reload = plan
+    let rofi_reload = plan
         .actions
         .iter()
-        .find(|action| action.id == "reload-btop")
-        .expect("expected a reload action for btop");
+        .find(|action| action.id == "reload-rofi")
+        .expect("expected a reload action for rofi");
 
-    assert_eq!(btop_reload.action_type, ActionType::SafeSkip);
+    assert_eq!(rofi_reload.action_type, ActionType::SafeSkip);
     assert_eq!(
-        btop_reload.reason_code.as_deref(),
+        rofi_reload.reason_code.as_deref(),
         Some(ReasonCode::SkipReloadUnsupported.as_str())
     );
 

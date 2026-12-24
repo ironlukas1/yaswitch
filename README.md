@@ -16,10 +16,16 @@ Deliberately narrow: **Sway / swayfx**, on Arch-family Linux, for this set of ap
 | waybar | bar background, modules, workspace states, tooltips | `SIGUSR2`, live |
 | rofi | window, input bar, list, selection states | next launch |
 | sway | window borders and the wallpaper | `swaymsg reload`, live |
-| btop | full generated btop theme | restart |
-| gtk-3 / gtk-4 | colour definitions and base widget colours | restart, best effort |
+| btop | full generated btop theme | `SIGUSR2`, live |
+| gtk-3 | colour definitions and base widget colours | restart, best effort |
+| gtk-4 | same, plus the desktop light/dark preference | preference live, colours on restart |
+| ghostty | full 16-colour palette, cursor, selection | `SIGUSR2`, live |
+| fuzzel | every colour in `[colors]` | next launch |
+| neovim | a generated `yaswitch` colorscheme | `SIGUSR1`, live |
 
-Apps that are not installed are safe-skipped, not errors.
+An app counts as installed when its directory under `~/.config` exists; the
+others are safe-skipped, not errors. `--root` runs never touch the light/dark
+preference, because it is desktop-wide.
 
 ## A theme
 

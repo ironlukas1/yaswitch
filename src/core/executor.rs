@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
-use crate::apps::registry::{AppSpec, Bootstrap, Reload};
+use crate::apps::registry::{AppSpec, Bootstrap, Reload, is_login_home};
 use crate::core::diff::unified_diff;
 use crate::core::paths::ensure_path_within_allowed_roots;
 use crate::core::planner::{ActionType, PlannerOptions, PreflightPlan, selected_apps};
@@ -121,6 +121,9 @@ fn placeholder_payload(app: &AppSpec) -> String {
         CommentStyle::Block => {
             "/* Managed by yaswitch. Run `yaswitch apply` to fill this in. */".to_string()
         }
+        CommentStyle::Lua => {
+            "-- Managed by yaswitch. Run `yaswitch apply` to fill this in.".to_string()
+        }
     };
     format!("{comment}\n")
 }
@@ -130,25 +133,18 @@ fn bootstrap_content(
     config_root: &Path,
     before: &str,
 ) -> Result<String, YaswitchError> {
+    let text = app.bootstrap_text(config_root);
     match app.bootstrap {
-        Bootstrap::Include { line, comment, .. } => {
+        Bootstrap::Include { comment, .. } => {
             if has_managed_block(before, comment) {
                 // Already wired; rewriting keeps the block current if the
                 // include line ever changes.
-                inject_managed_block(before, line, false, comment)
+                inject_managed_block(before, &text, false, comment)
             } else {
-                inject_managed_block(before, line, true, comment)
+                inject_managed_block(before, &text, true, comment)
             }
         }
-        Bootstrap::SetKey { key, .. } => {
-            let value = app.bootstrap_key_value(config_root).ok_or_else(|| {
-                YaswitchError::new(
-                    ReasonCode::AdapterCapabilityMissing,
-                    format!("{} has no key value to set", app.id),
-                )
-            })?;
-            set_config_key(before, key, &value)
-        }
+        Bootstrap::SetKey { key, .. } => set_config_key(before, key, &text),
     }
 }
 
@@ -229,6 +225,7 @@ fn run_reloads(plan: &PreflightPlan, options: &PlannerOptions, report: &mut Appl
                 let payload = app.payload_path(options.config_root.as_path());
                 Ok(replay_sway_directives(&payload))
             }
+            Reload::ColorScheme => set_color_scheme(&options.theme_dir),
             Reload::Manual(_) => continue,
         };
 
@@ -236,6 +233,21 @@ fn run_reloads(plan: &PreflightPlan, options: &PlannerOptions, report: &mut Appl
             report.mark_reload_failed(&action.id, app.id);
         }
     }
+}
+
+fn set_color_scheme(theme_dir: &str) -> std::io::Result<bool> {
+    let Ok(spec) = load_theme_spec_from_dir(theme_dir) else {
+        return Ok(false);
+    };
+    let scheme = if spec.palette.is_dark() {
+        "prefer-dark"
+    } else {
+        "prefer-light"
+    };
+    Command::new("gsettings")
+        .args(["set", "org.gnome.desktop.interface", "color-scheme", scheme])
+        .status()
+        .map(|status| status.success())
 }
 
 /// Directives from the sway payload that are also valid runtime IPC commands.
@@ -293,12 +305,14 @@ pub fn signal_processes(name: &str, signal: &str, home: &Path) -> std::io::Resul
             _ => continue,
         }
 
-        // environ is unreadable for other users' processes, which is exactly
-        // the set we want to leave alone anyway.
-        let Ok(environ) = fs::read(path.join("environ")) else {
-            continue;
+        // environ is also unreadable for our own binaries with file
+        // capabilities, such as btop. Those are taken to belong to the login
+        // home; `kill` refuses for other users' processes.
+        let is_ours = match fs::read(path.join("environ")) {
+            Ok(environ) => environ_home_is(&environ, home),
+            Err(_) => is_login_home(home),
         };
-        if !environ_home_is(&environ, home) {
+        if !is_ours {
             continue;
         }
 
@@ -306,6 +320,7 @@ pub fn signal_processes(name: &str, signal: &str, home: &Path) -> std::io::Resul
         if Command::new("kill")
             .arg(format!("-{signal}"))
             .arg(&pid)
+            .stderr(Stdio::null())
             .status()
             .is_ok_and(|status| status.success())
         {

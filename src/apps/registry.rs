@@ -15,6 +15,7 @@ use crate::core::template_engine::{CommentStyle, has_managed_block, read_config_
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bootstrap {
     /// Add an include/import line to the app's config inside a managed block.
+    /// `{{payload}}` in `line` expands to the payload's absolute path.
     Include {
         file: &'static str,
         line: &'static str,
@@ -46,6 +47,10 @@ pub enum Reload {
     /// re-runs `exec_always`, and makes the bars re-layout. Sending the colour
     /// and wallpaper commands directly avoids all of that.
     SwayIpc,
+    /// Set the desktop-wide light/dark preference that running GTK 4 and
+    /// libadwaita apps follow live. Only for a real login home, see
+    /// [`is_login_home`].
+    ColorScheme,
     /// Nothing can reload it in place; the note explains what the user must do.
     Manual(&'static str),
 }
@@ -120,17 +125,33 @@ impl AppSpec {
         }
     }
 
-    /// The rendered value a `SetKey` bootstrap should write.
+    /// What bootstrap writes: the include line, or the value of the key.
     #[must_use]
-    pub fn bootstrap_key_value(&self, config_root: &Path) -> Option<String> {
-        match self.bootstrap {
-            Bootstrap::SetKey { value, .. } => Some(value.replace(
-                "{{payload}}",
-                &self.payload_path(config_root).to_string_lossy(),
-            )),
-            Bootstrap::Include { .. } => None,
-        }
+    pub fn bootstrap_text(&self, config_root: &Path) -> String {
+        let text = match self.bootstrap {
+            Bootstrap::Include { line, .. } => line,
+            Bootstrap::SetKey { value, .. } => value,
+        };
+        text.replace(
+            "{{payload}}",
+            &self.payload_path(config_root).to_string_lossy(),
+        )
     }
+}
+
+/// Whether `home` is a user's login home rather than a `--root` or temp one.
+/// The settings daemon behind the session bus belongs to the login home, so
+/// checking `$HOME` would not protect the desktop from a redirected run.
+///
+/// shortcut: only knows /etc/passwd users, use getpwuid for LDAP or homed homes.
+#[must_use]
+pub fn is_login_home(home: &Path) -> bool {
+    std::fs::read_to_string("/etc/passwd").is_ok_and(|passwd| {
+        passwd
+            .lines()
+            .filter_map(|line| line.split(':').nth(5))
+            .any(|entry| Path::new(entry) == home)
+    })
 }
 
 const KITTY_TEMPLATE: &str = include_str!("templates/kitty.conf.tmpl");
@@ -139,6 +160,27 @@ const ROFI_TEMPLATE: &str = include_str!("templates/rofi.rasi.tmpl");
 const SWAY_TEMPLATE: &str = include_str!("templates/sway.conf.tmpl");
 const BTOP_TEMPLATE: &str = include_str!("templates/btop.theme.tmpl");
 const GTK_TEMPLATE: &str = include_str!("templates/gtk.css.tmpl");
+const GHOSTTY_TEMPLATE: &str = include_str!("templates/ghostty.conf.tmpl");
+const FUZZEL_TEMPLATE: &str = include_str!("templates/fuzzel.ini.tmpl");
+const NVIM_TEMPLATE: &str = include_str!("templates/nvim.lua.tmpl");
+
+// VimEnter, because lazy.nvim sources after/plugin in the middle of init.lua,
+// ahead of a `colorscheme` line that follows its setup call.
+const NVIM_OPT_IN: &str = r#"vim.api.nvim_create_autocmd("VimEnter", {
+  nested = true,
+  callback = function()
+    vim.cmd.colorscheme("yaswitch")
+  end,
+})
+vim.api.nvim_create_autocmd("Signal", {
+  pattern = "SIGUSR1",
+  nested = true,
+  callback = function()
+    if vim.g.colors_name == "yaswitch" then
+      vim.cmd.colorscheme("yaswitch")
+    end
+  end,
+})"#;
 
 pub const APPS: &[AppSpec] = &[
     AppSpec {
@@ -205,7 +247,10 @@ pub const APPS: &[AppSpec] = &[
             key: "color_theme",
             value: "\"{{payload}}\"",
         },
-        reload: Reload::Manual("btop loads its theme at startup; restart btop to see new colors."),
+        reload: Reload::Signal {
+            process: "btop",
+            signal: "USR2",
+        },
     },
     AppSpec {
         id: "gtk-3",
@@ -231,9 +276,53 @@ pub const APPS: &[AppSpec] = &[
             line: "@import \"yaswitch.css\";",
             comment: CommentStyle::Block,
         },
-        reload: Reload::Manual(
-            "GTK 4 apps re-read gtk.css on start; restart them to see new colors.",
-        ),
+        reload: Reload::ColorScheme,
+    },
+    AppSpec {
+        id: "ghostty",
+        config_subdir: "ghostty",
+        payload: "yaswitch.conf",
+        template: GHOSTTY_TEMPLATE,
+        bootstrap: Bootstrap::Include {
+            file: "config.ghostty",
+            line: "config-file = yaswitch.conf",
+            comment: CommentStyle::Hash,
+        },
+        reload: Reload::Signal {
+            process: "ghostty",
+            signal: "USR2",
+        },
+    },
+    AppSpec {
+        id: "fuzzel",
+        config_subdir: "fuzzel",
+        payload: "yaswitch.ini",
+        template: FUZZEL_TEMPLATE,
+        bootstrap: Bootstrap::Include {
+            file: "fuzzel.ini",
+            // `include` is only valid in [main], and the block lands after
+            // whatever section the user's config ends with.
+            line: "[main]\ninclude={{payload}}",
+            comment: CommentStyle::Hash,
+        },
+        reload: Reload::Manual("fuzzel reads its config at launch; the next launch is themed."),
+    },
+    AppSpec {
+        id: "neovim",
+        config_subdir: "nvim",
+        payload: "colors/yaswitch.lua",
+        template: NVIM_TEMPLATE,
+        bootstrap: Bootstrap::Include {
+            // Loaded next to init.lua and init.vim alike; creating init.lua
+            // beside an init.vim would break neovim.
+            file: "after/plugin/yaswitch.lua",
+            line: NVIM_OPT_IN,
+            comment: CommentStyle::Lua,
+        },
+        reload: Reload::Signal {
+            process: "nvim",
+            signal: "USR1",
+        },
     },
 ];
 
