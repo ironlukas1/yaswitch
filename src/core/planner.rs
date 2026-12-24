@@ -214,6 +214,34 @@ pub fn build_preflight_plan(options: &PlannerOptions) -> Result<PreflightPlan, Y
                     remediation_note: None,
                     remediation_command: None,
                 }),
+                Reload::ColorScheme => {
+                    let live = registry::is_login_home(&options.home);
+                    actions.push(PlanAction {
+                        id: format!("reload-{}", app.id),
+                        target: app.id.to_string(),
+                        action_type: if live {
+                            ActionType::Reload
+                        } else {
+                            ActionType::SafeSkip
+                        },
+                        risk_level: RiskLevel::Low,
+                        expected_outcome: "set the desktop light/dark preference".to_string(),
+                        reason_code: (!live)
+                            .then(|| ReasonCode::SkipReloadUnsupported.as_str().to_string()),
+                        action_status: if live {
+                            ActionStatus::Planned
+                        } else {
+                            ActionStatus::Skipped
+                        },
+                        remediation_note: Some(if live {
+                            "Restart GTK 4 apps to see the new colors.".to_string()
+                        } else {
+                            "The preference is desktop-wide, so a sandboxed run leaves it alone."
+                                .to_string()
+                        }),
+                        remediation_command: None,
+                    });
+                }
                 Reload::SwayIpc => actions.push(PlanAction {
                     id: format!("reload-{}", app.id),
                     target: app.id.to_string(),

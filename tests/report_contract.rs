@@ -20,7 +20,7 @@ fn plan_for(home: &SandboxHome) -> yaswitch::core::planner::PreflightPlan {
 
 #[test]
 fn report_schema_contains_required_fields() {
-    let home = SandboxHome::with_apps("report-schema", &["kitty", "btop"]);
+    let home = SandboxHome::with_apps("report-schema", &["kitty", "rofi"]);
     let report = build_report_from_plan(&plan_for(&home), "planned");
     let json = report_to_json(&report).expect("expected report serialization");
 
@@ -45,7 +45,7 @@ fn report_schema_contains_required_fields() {
 
 #[test]
 fn report_includes_reason_code_for_safe_skip() {
-    let home = SandboxHome::with_apps("report-safe-skip", &["kitty", "btop"]);
+    let home = SandboxHome::with_apps("report-safe-skip", &["kitty", "rofi"]);
     let report = build_report_from_plan(&plan_for(&home), "planned");
 
     assert!(

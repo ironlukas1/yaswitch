@@ -24,7 +24,7 @@
 @define-color theme_selected_bg_color {{base0D}};
 @define-color theme_selected_fg_color {{base00}};
 @define-color theme_unfocused_bg_color {{base00}};
-@define-color theme_unfocused_fg_color {{base04}};
+@define-color theme_unfocused_fg_color {{base05}};
 @define-color theme_unfocused_base_color {{base00}};
 @define-color theme_unfocused_text_color {{base05}};
 @define-color theme_unfocused_selected_bg_color {{base0D}};
@@ -57,6 +57,8 @@
 @define-color accent_bg_color {{base0D}};
 @define-color accent_fg_color {{base00}};
 
+/* Every rule sets text and background together: the widget theme underneath may
+   be light or dark, and inheriting half of the pair from it is unreadable. */
 window,
 .background {
     background-color: {{base00}};
@@ -64,19 +66,82 @@ window,
 }
 
 headerbar,
-.titlebar {
+.titlebar,
+headerbar:backdrop,
+.titlebar:backdrop,
+menubar,
+menu,
+.menu,
+popover.background,
+popover > contents {
     background-color: {{base01}};
+    background-image: none;
     color: {{base05}};
 }
 
 textview,
+textview text,
 entry,
+list,
+listview,
 .view {
     background-color: {{base00}};
     color: {{base05}};
 }
 
-selection {
+row,
+menuitem {
+    color: {{base05}};
+}
+
+button,
+button:backdrop {
+    background-color: alpha({{base05}}, 0.1);
+    background-image: none;
+    border-color: {{base03}};
+    color: {{base05}};
+    text-shadow: none;
+}
+
+button.flat,
+headerbar button {
+    background-color: transparent;
+    border-color: transparent;
+}
+
+button:hover {
+    background-color: alpha({{base05}}, 0.2);
+    color: {{base05}};
+}
+
+button:disabled {
+    color: alpha({{base05}}, 0.5);
+}
+
+button:active,
+button:checked,
+button.suggested-action,
+row:selected,
+menuitem:hover,
+.view:selected,
+selection,
+entry selection,
+textview text selection {
     background-color: {{base0D}};
+    background-image: none;
     color: {{base00}};
+}
+
+button.destructive-action {
+    background-color: {{base08}};
+    background-image: none;
+    color: {{base00}};
+}
+
+tooltip {
+    background-color: {{base01}};
+}
+
+tooltip label {
+    color: {{base05}};
 }

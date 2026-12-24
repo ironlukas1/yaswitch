@@ -11,7 +11,7 @@ SANDBOX_HOME="$SANDBOX/home"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$REPO_ROOT/target/release/yaswitch"
 
-APPS=(kitty waybar rofi sway btop gtk-3.0 gtk-4.0)
+APPS=(kitty waybar rofi sway btop gtk-3.0 gtk-4.0 ghostty fuzzel nvim)
 
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m warn:\033[0m %s\n' "$*" >&2; }

@@ -65,26 +65,44 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Template keys: `base00`..`base0F` as `#rrggbb`, `base00_hex`.. without
+    /// the `#`, and `variant` (`dark` or `light`).
     #[must_use]
     pub fn context(&self) -> HashMap<String, String> {
-        HashMap::from([
-            ("base00".to_string(), self.base00.clone()),
-            ("base01".to_string(), self.base01.clone()),
-            ("base02".to_string(), self.base02.clone()),
-            ("base03".to_string(), self.base03.clone()),
-            ("base04".to_string(), self.base04.clone()),
-            ("base05".to_string(), self.base05.clone()),
-            ("base06".to_string(), self.base06.clone()),
-            ("base07".to_string(), self.base07.clone()),
-            ("base08".to_string(), self.base08.clone()),
-            ("base09".to_string(), self.base09.clone()),
-            ("base0A".to_string(), self.base0a.clone()),
-            ("base0B".to_string(), self.base0b.clone()),
-            ("base0C".to_string(), self.base0c.clone()),
-            ("base0D".to_string(), self.base0d.clone()),
-            ("base0E".to_string(), self.base0e.clone()),
-            ("base0F".to_string(), self.base0f.clone()),
-        ])
+        let variant = if self.is_dark() { "dark" } else { "light" };
+        let mut context = HashMap::from([("variant".to_string(), variant.to_string())]);
+        for (key, value) in [
+            ("base00", &self.base00),
+            ("base01", &self.base01),
+            ("base02", &self.base02),
+            ("base03", &self.base03),
+            ("base04", &self.base04),
+            ("base05", &self.base05),
+            ("base06", &self.base06),
+            ("base07", &self.base07),
+            ("base08", &self.base08),
+            ("base09", &self.base09),
+            ("base0A", &self.base0a),
+            ("base0B", &self.base0b),
+            ("base0C", &self.base0c),
+            ("base0D", &self.base0d),
+            ("base0E", &self.base0e),
+            ("base0F", &self.base0f),
+        ] {
+            // The spec accepts colours with or without the leading `#`.
+            let hex = value.trim_start_matches('#');
+            context.insert(key.to_string(), format!("#{hex}"));
+            context.insert(format!("{key}_hex"), hex.to_string());
+        }
+        context
+    }
+
+    /// Whether the background is dark, by the perceived brightness of base00.
+    #[must_use]
+    pub fn is_dark(&self) -> bool {
+        let rgb = u32::from_str_radix(self.base00.trim_start_matches('#'), 16).unwrap_or(0);
+        let (r, g, b) = (rgb >> 16 & 0xff, rgb >> 8 & 0xff, rgb & 0xff);
+        299 * r + 587 * g + 114 * b < 128_000
     }
 }
 

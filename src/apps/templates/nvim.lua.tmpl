@@ -1,0 +1,93 @@
+-- Managed by yaswitch. Regenerated on every apply; edits here are lost.
+
+vim.o.background = "{{variant}}"
+vim.cmd.highlight("clear")
+vim.g.colors_name = "yaswitch"
+
+local groups = {
+  Normal = { fg = "{{base05}}", bg = "{{base00}}" },
+  NormalFloat = { fg = "{{base05}}", bg = "{{base01}}" },
+  FloatBorder = { fg = "{{base03}}", bg = "{{base01}}" },
+  Cursor = { fg = "{{base00}}", bg = "{{base05}}" },
+  CursorLine = { bg = "{{base01}}" },
+  CursorColumn = { bg = "{{base01}}" },
+  ColorColumn = { bg = "{{base01}}" },
+  LineNr = { fg = "{{base03}}" },
+  CursorLineNr = { fg = "{{base0A}}", bold = true },
+  SignColumn = { fg = "{{base03}}" },
+  Folded = { fg = "{{base04}}", bg = "{{base01}}" },
+  FoldColumn = { fg = "{{base03}}" },
+  WinSeparator = { fg = "{{base02}}" },
+  StatusLine = { fg = "{{base05}}", bg = "{{base02}}" },
+  StatusLineNC = { fg = "{{base05}}", bg = "{{base01}}" },
+  TabLine = { fg = "{{base05}}", bg = "{{base01}}" },
+  TabLineFill = { bg = "{{base01}}" },
+  TabLineSel = { fg = "{{base00}}", bg = "{{base0D}}" },
+  Visual = { bg = "{{base02}}" },
+  Search = { fg = "{{base00}}", bg = "{{base0A}}" },
+  IncSearch = { fg = "{{base00}}", bg = "{{base09}}" },
+  CurSearch = { link = "IncSearch" },
+  MatchParen = { fg = "{{base09}}", bold = true, underline = true },
+  Pmenu = { fg = "{{base05}}", bg = "{{base01}}" },
+  PmenuSel = { fg = "{{base00}}", bg = "{{base0D}}" },
+  PmenuSbar = { bg = "{{base01}}" },
+  PmenuThumb = { bg = "{{base03}}" },
+  WildMenu = { link = "PmenuSel" },
+  NonText = { fg = "{{base03}}" },
+  Whitespace = { fg = "{{base02}}" },
+  Conceal = { fg = "{{base04}}" },
+  Directory = { fg = "{{base0D}}" },
+  Title = { fg = "{{base0D}}", bold = true },
+  Question = { fg = "{{base0B}}" },
+  MoreMsg = { fg = "{{base0B}}" },
+  ModeMsg = { fg = "{{base05}}", bold = true },
+  ErrorMsg = { fg = "{{base08}}" },
+  WarningMsg = { fg = "{{base0A}}" },
+
+  Comment = { fg = "{{base03}}", italic = true },
+  Constant = { fg = "{{base09}}" },
+  String = { fg = "{{base0B}}" },
+  Identifier = { fg = "{{base05}}" },
+  Function = { fg = "{{base0D}}" },
+  Statement = { fg = "{{base0E}}" },
+  Operator = { fg = "{{base05}}" },
+  PreProc = { fg = "{{base0A}}" },
+  Type = { fg = "{{base0A}}" },
+  Special = { fg = "{{base0C}}" },
+  Delimiter = { fg = "{{base05}}" },
+  Underlined = { fg = "{{base0D}}", underline = true },
+  Error = { fg = "{{base08}}", bold = true },
+  Todo = { fg = "{{base00}}", bg = "{{base0A}}", bold = true },
+
+  Added = { fg = "{{base0B}}" },
+  Changed = { fg = "{{base0D}}" },
+  Removed = { fg = "{{base08}}" },
+  DiffAdd = { fg = "{{base0B}}", bg = "{{base01}}" },
+  DiffChange = { bg = "{{base01}}" },
+  DiffDelete = { fg = "{{base08}}", bg = "{{base01}}" },
+  DiffText = { fg = "{{base00}}", bg = "{{base0D}}" },
+
+  DiagnosticError = { fg = "{{base08}}" },
+  DiagnosticWarn = { fg = "{{base0A}}" },
+  DiagnosticInfo = { fg = "{{base0D}}" },
+  DiagnosticHint = { fg = "{{base0C}}" },
+  DiagnosticOk = { fg = "{{base0B}}" },
+  DiagnosticUnderlineError = { sp = "{{base08}}", undercurl = true },
+  DiagnosticUnderlineWarn = { sp = "{{base0A}}", undercurl = true },
+  DiagnosticUnderlineInfo = { sp = "{{base0D}}", undercurl = true },
+  DiagnosticUnderlineHint = { sp = "{{base0C}}", undercurl = true },
+  SpellBad = { sp = "{{base08}}", undercurl = true },
+}
+
+for name, spec in pairs(groups) do
+  vim.api.nvim_set_hl(0, name, spec)
+end
+
+for index, color in ipairs({
+  "{{base00}}", "{{base08}}", "{{base0B}}", "{{base0A}}",
+  "{{base0D}}", "{{base0E}}", "{{base0C}}", "{{base05}}",
+  "{{base03}}", "{{base08}}", "{{base0B}}", "{{base0A}}",
+  "{{base0D}}", "{{base0E}}", "{{base0C}}", "{{base07}}",
+}) do
+  vim.g["terminal_color_" .. index - 1] = color
+end

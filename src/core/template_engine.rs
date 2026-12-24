@@ -9,10 +9,12 @@ const END_MARKER: &str = "yaswitch:end";
 /// files reject `#` comments, so the marker has to match the host language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommentStyle {
-    /// `# yaswitch:begin` — kitty, sway, btop.
+    /// `# yaswitch:begin` — kitty, sway, btop, ghostty, fuzzel.
     Hash,
     /// `/* yaswitch:begin */` — GTK CSS, waybar CSS, rofi rasi.
     Block,
+    /// `-- yaswitch:begin` — neovim Lua.
+    Lua,
 }
 
 impl CommentStyle {
@@ -21,6 +23,7 @@ impl CommentStyle {
         match self {
             Self::Hash => format!("# {marker}"),
             Self::Block => format!("/* {marker} */"),
+            Self::Lua => format!("-- {marker}"),
         }
     }
 }

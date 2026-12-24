@@ -8,7 +8,7 @@ use yaswitch::ui::diagnostics::render_diagnostics_text;
 
 #[test]
 fn diagnostics_render_contains_reason_codes() {
-    let home = SandboxHome::with_apps("diagnostics", &["kitty", "btop"]);
+    let home = SandboxHome::with_apps("diagnostics", &["kitty", "rofi"]);
     let options = PlannerOptions {
         theme_dir: theme_fixture("valid-minimal").to_string_lossy().to_string(),
         config_root: home.config_root(),

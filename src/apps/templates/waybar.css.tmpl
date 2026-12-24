@@ -24,18 +24,31 @@ window#waybar {
 
 #workspaces button {
     background-color: transparent;
-    color: @base04;
+    color: @base05;
+}
+
+#workspaces button:hover {
+    background-color: @base02;
+    border-color: @base0D;
+    color: @base05;
 }
 
 #workspaces button.focused,
-#workspaces button.active {
+#workspaces button.active,
+#workspaces button.focused:hover,
+#workspaces button.active:hover {
     background-color: @base0D;
+    border-color: @base0D;
     color: @base00;
 }
 
 #workspaces button.urgent {
     background-color: @base08;
     color: @base00;
+}
+
+window#waybar .module {
+    border-color: @base0D;
 }
 
 #clock,
@@ -76,6 +89,9 @@ window#waybar {
 
 tooltip {
     background-color: @base01;
-    color: @base05;
     border: 1px solid @base03;
+}
+
+tooltip label {
+    color: @base05;
 }

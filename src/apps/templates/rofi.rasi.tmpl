@@ -26,57 +26,76 @@
     urgent:          @base08;
 
     background-color: transparent;
-    text-color:       @foreground;
+    text-color:       @base05;
 }
 
 window {
-    background-color: @background;
+    background-color: @base00;
     border:           2px;
-    border-color:     @selected;
+    border-color:     @base0D;
 }
 
 mainbox {
-    background-color: @background;
+    background-color: @base00;
 }
 
 inputbar {
-    background-color: @background-alt;
-    text-color:       @foreground;
-    children:         [ prompt, entry ];
+    background-color: @base01;
+    text-color:       @base05;
 }
 
 prompt {
-    background-color: @selected;
-    text-color:       @background;
+    background-color: @base0D;
+    text-color:       @base00;
 }
 
 entry {
-    background-color: @background-alt;
-    text-color:       @foreground;
+    background-color: @base01;
+    text-color:       @base05;
 }
 
 listview {
-    background-color: @background;
+    background-color: @base00;
 }
 
 element {
-    background-color: @background;
-    text-color:       @foreground;
+    background-color: @base00;
+    text-color:       @base05;
 }
 
-element selected {
-    background-color: @selected;
-    text-color:       @background;
+/* rofi's default theme colours `element <row>.<state>`, which beats a plain
+   `element selected`, so every combination is spelled out. */
+element normal.normal,
+element alternate.normal {
+    background-color: @base00;
+    text-color:       @base05;
 }
 
-element urgent {
-    background-color: @urgent;
-    text-color:       @background;
+element normal.urgent,
+element alternate.urgent {
+    background-color: @base00;
+    text-color:       @base08;
 }
 
-element active {
-    background-color: @active;
-    text-color:       @background;
+element normal.active,
+element alternate.active {
+    background-color: @base00;
+    text-color:       @base0B;
+}
+
+element selected.normal {
+    background-color: @base0D;
+    text-color:       @base00;
+}
+
+element selected.urgent {
+    background-color: @base08;
+    text-color:       @base00;
+}
+
+element selected.active {
+    background-color: @base0B;
+    text-color:       @base00;
 }
 
 element-text {
@@ -89,10 +108,10 @@ element-icon {
 }
 
 message {
-    background-color: @background-alt;
+    background-color: @base01;
 }
 
 textbox {
-    background-color: @background-alt;
-    text-color:       @foreground;
+    background-color: @base01;
+    text-color:       @base05;
 }
