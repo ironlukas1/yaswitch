@@ -50,7 +50,11 @@ The picker needs one of `quickshell`, `fuzzel` or `rofi`.
    include ~/.config/yaswitch/shortcuts/sway-cycle.conf
    ```
 
-5. Press **Alt+Tab** and pick a theme.
+5. If your Sway config starts its own wallpaper program, such as
+   `exec swaybg -i ...`, remove that line. Otherwise your old wallpaper usually
+   covers the theme's at the next login.
+
+6. Press **Alt+Tab** and pick a theme.
 
 If you already use Alt+Tab, skip steps 3 and 4 and
 [bind another key](docs/shortcuts.md).
@@ -62,6 +66,8 @@ Make one from a picture:
 ```bash
 yaswitch new --wallpaper ~/Pictures/forest.jpg --name forest
 ```
+
+A clearly light picture gives a light theme, any other picture a dark one.
 
 Or write `~/.config/yaswitch/themes/<name>/theme.yaml` yourself:
 
@@ -99,6 +105,9 @@ every app.
 An app counts as installed when its directory under `~/.config` exists; the
 others are safe-skipped, not errors. `--root` runs never touch the light/dark
 preference, because it is desktop-wide.
+
+If your `gtk.css` is a complete theme with its own fixed colours, GTK apps show a
+mix of both themes ([why](docs/testing.md#per-app-caveats)).
 
 ## Commands
 

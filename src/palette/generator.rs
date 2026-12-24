@@ -99,7 +99,7 @@ pub fn write_palette_cache(
     Ok(cache_file)
 }
 
-type Rgb = [f32; 3]; // channels in 0.0..=1.0
+pub(crate) type Rgb = [f32; 3]; // channels in 0.0..=1.0
 
 /// Hue base16 expects for base08..base0E (red, orange, yellow, green, cyan, blue, magenta) and how
 /// far the wallpaper may pull it. The pulls are small enough that neighbours never meet.
@@ -115,17 +115,48 @@ const ACCENT_HUES: [(f32, f32); 7] = [
 /// Lightness ramp for base00..base07, from background to brightest foreground.
 const RAMP: [f32; 8] = [0.0, 0.08, 0.16, 0.32, 0.55, 0.75, 0.88, 1.0];
 
-/// Builds a dark base16 palette from the image's dominant colours.
+/// Average luma above which a picture counts as clearly light and gets a light theme.
+const LIGHT_PICTURE: f32 = 0.65;
+
+/// Builds a base16 palette from the image's dominant colours: light for a clearly light picture,
+/// dark for everything else.
 #[must_use]
 pub fn palette_from_image(image: &image::RgbImage) -> Vec<String> {
-    let dominant = dominant_colors(image, 12);
+    let (w, h) = image.dimensions();
+    let small = if w == 0 || h == 0 {
+        image::RgbImage::new(0, 0)
+    } else {
+        image::imageops::thumbnail(image, w.min(96), h.min(96))
+    };
+    let dominant = dominant_colors(&small, 12);
+    let total: f32 = small
+        .pixels()
+        .map(|pixel| luma(pixel.0.map(|v| f32::from(v) / 255.0)))
+        .sum();
+    let light = total > LIGHT_PICTURE * small.pixels().len() as f32;
 
     let by_luma = |a: &&Rgb, b: &&Rgb| luma(**a).total_cmp(&luma(**b));
     let darkest = dominant.iter().min_by(by_luma).copied().unwrap_or([0.5; 3]);
     let lightest = dominant.iter().max_by(by_luma).copied().unwrap_or([0.5; 3]);
     // Only tint these two: a fully saturated background or text colour is unreadable.
-    let background = darken_to(limit_saturation(darkest, 0.6), 0.10);
-    let foreground = lighten_to(limit_saturation(lightest, 0.15), 0.85);
+    let (background, foreground) = if light {
+        (
+            lighten_to(limit_saturation(lightest, 0.15), 0.93),
+            darken_to(limit_saturation(darkest, 0.6), 0.10),
+        )
+    } else {
+        (
+            darken_to(limit_saturation(darkest, 0.6), 0.10),
+            lighten_to(limit_saturation(lightest, 0.15), 0.85),
+        )
+    };
+    // Darkened accents look alike sooner, so on a light background they need more colour and
+    // stay closer to their own hue.
+    let (away, min_s, brown_v, follow) = if light {
+        ([0.0; 3], 0.8, 0.40, 0.5)
+    } else {
+        ([1.0; 3], 0.5, 0.62, 1.0)
+    };
 
     let accents: Vec<Rgb> = dominant
         .iter()
@@ -151,12 +182,12 @@ pub fn palette_from_image(image: &image::RgbImage) -> Vec<String> {
             .filter(|(offset, ..)| offset.abs() <= 30.0)
             .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
             .map_or((target, mean_s, mean_v), |(offset, s, v)| {
-                (target + offset.clamp(-pull, pull), s, v)
+                (target + offset.clamp(-pull, pull) * follow, s, v)
             });
-        let color = hsv_to_rgb(h, s.clamp(0.5, 0.9), v.clamp(0.75, 0.95));
-        lighten_until_contrast(color, background, 4.5)
+        let color = hsv_to_rgb(h, s.clamp(min_s, 0.9), v.clamp(0.75, 0.95));
+        mix_until_contrast(color, away, background, 4.5)
     });
-    let brown = lighten_until_contrast(hsv_to_rgb(22.0, 0.65, 0.62), background, 3.0);
+    let brown = mix_until_contrast(hsv_to_rgb(22.0, 0.65, brown_v), away, background, 3.0);
 
     ramp.chain(accent_slots)
         .chain([brown])
@@ -165,13 +196,7 @@ pub fn palette_from_image(image: &image::RgbImage) -> Vec<String> {
 }
 
 /// Most common colours, coarsely bucketed (4 bits per channel) and with near-duplicates merged.
-fn dominant_colors(image: &image::RgbImage, limit: usize) -> Vec<Rgb> {
-    let (w, h) = image.dimensions();
-    if w == 0 || h == 0 {
-        return Vec::new();
-    }
-    let small = image::imageops::thumbnail(image, w.min(96), h.min(96));
-
+fn dominant_colors(small: &image::RgbImage, limit: usize) -> Vec<Rgb> {
     let mut bins = vec![[0u32; 4]; 4096];
     for pixel in small.pixels() {
         let [r, g, b] = pixel.0;
@@ -236,13 +261,17 @@ fn lighten_to(c: Rgb, min_luma: f32) -> Rgb {
     }
 }
 
-/// Mixes towards white in small steps until the WCAG contrast against `background` is reached.
-fn lighten_until_contrast(c: Rgb, background: Rgb, ratio: f32) -> Rgb {
-    let needed = (relative_luminance(background) + 0.05) * ratio - 0.05;
+/// Mixes `c` towards `target` in small steps until it reaches this WCAG contrast on `background`.
+pub(crate) fn mix_until_contrast(c: Rgb, target: Rgb, background: Rgb, ratio: f32) -> Rgb {
     (0..=50)
-        .map(|step| mix(c, [1.0; 3], step as f32 / 50.0))
-        .find(|lighter| relative_luminance(*lighter) >= needed)
-        .unwrap_or([1.0; 3])
+        .map(|step| mix(c, target, step as f32 / 50.0))
+        .find(|mixed| contrast(*mixed, background) >= ratio)
+        .unwrap_or(target)
+}
+
+pub(crate) fn contrast(a: Rgb, b: Rgb) -> f32 {
+    let (a, b) = (relative_luminance(a), relative_luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 fn relative_luminance(c: Rgb) -> f32 {
@@ -312,7 +341,7 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Rgb {
     [r + v - c, g + v - c, b + v - c]
 }
 
-fn to_hex(c: Rgb) -> String {
+pub(crate) fn to_hex(c: Rgb) -> String {
     let [r, g, b] = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
     format!("#{r:02X}{g:02X}{b:02X}")
 }
@@ -373,6 +402,17 @@ mod tests {
             palette_from_image(&split([20, 30, 70], [230, 120, 30])),
             palette_from_image(&split([10, 60, 20], [180, 200, 90]))
         );
+    }
+
+    #[test]
+    fn only_a_clearly_light_picture_gives_a_light_palette() {
+        let is_light = |left, right| {
+            let colors = palette_from_image(&split(left, right));
+            luma(rgb(&colors[0])) > luma(rgb(&colors[5]))
+        };
+        assert!(is_light([250, 245, 235], [190, 215, 240]));
+        assert!(!is_light([128, 128, 128], [160, 160, 160]));
+        assert!(!is_light([10, 10, 10], [255, 255, 255]));
     }
 
     #[test]

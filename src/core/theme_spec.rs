@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::core::result::{ReasonCode, YaswitchError};
+use crate::palette::generator::{Rgb, contrast, mix_until_contrast, to_hex};
 use crate::wallpaper::manager::validate_wallpaper_path;
 
 /// A theme is a palette plus a wallpaper. Which apps it reaches is decided by
@@ -68,6 +69,11 @@ pub struct Palette {
 impl Palette {
     /// Template keys: `base00`..`base0F` as `#rrggbb`, `base00_hex`.. without
     /// the `#`, and `variant` (`dark` or `light`).
+    ///
+    /// Many schemes have slots that cannot be read as text, so there are also:
+    /// - `dim`: base03, moved towards base05 until it can be read on base00
+    /// - `bright`: base07, or base05 where base07 is not readable on base00
+    /// - `on_base08`, `on_base0A`: base00 or base05, whichever reads better on it
     #[must_use]
     pub fn context(&self) -> HashMap<String, String> {
         let variant = if self.is_dark() { "dark" } else { "light" };
@@ -94,6 +100,34 @@ impl Palette {
             let hex = value.trim_start_matches('#');
             context.insert(key.to_string(), format!("#{hex}"));
             context.insert(format!("{key}_hex"), hex.to_string());
+        }
+
+        let (base00, base05) = (rgb(&self.base00), rgb(&self.base05));
+        let bright = if contrast(rgb(&self.base07), base00) >= 4.5 {
+            rgb(&self.base07)
+        } else {
+            base05
+        };
+        let on = |accent: &str| {
+            let accent = rgb(accent);
+            if contrast(base00, accent) >= contrast(base05, accent) {
+                base00
+            } else {
+                base05
+            }
+        };
+        for (key, color) in [
+            (
+                "dim",
+                mix_until_contrast(rgb(&self.base03), base05, base00, 3.5),
+            ),
+            ("bright", bright),
+            ("on_base08", on(&self.base08)),
+            ("on_base0A", on(&self.base0a)),
+        ] {
+            let hex = to_hex(color).to_lowercase();
+            context.insert(format!("{key}_hex"), hex[1..].to_string());
+            context.insert(key.to_string(), hex);
         }
         context
     }
@@ -260,6 +294,12 @@ fn validate_hex_palette(palette: &Palette) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Black for anything that is not a validated colour.
+fn rgb(value: &str) -> Rgb {
+    let value = u32::from_str_radix(value.trim_start_matches('#'), 16).unwrap_or(0);
+    [16, 8, 0].map(|shift| (value >> shift & 0xff) as f32 / 255.0)
 }
 
 fn is_hex_color(value: &str) -> bool {

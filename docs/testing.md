@@ -51,7 +51,7 @@ SBX=/tmp/yaswitch-sandbox/home/.config
 kitty --config $SBX/kitty/kitty.conf                  # a themed terminal window
 rofi -config $SBX/rofi/config.rasi -show drun
 sway --validate -c $SBX/sway/config                   # config parses
-btop --config-dir $SBX/btop
+env HOME=/tmp/yaswitch-sandbox/home btop
 ```
 
 ## Level 3 — a nested Sway session
@@ -171,8 +171,10 @@ shows exactly what yaswitch changed, and `git checkout --` undoes it.
 | kitty | `SIGUSR1` | Applies to running windows immediately. |
 | waybar | `SIGUSR2` | Applies immediately. |
 | sway | sway IPC | Colours and wallpaper replayed over `$SWAYSOCK`. |
-| rofi | none needed | Reads its theme at launch. |
-| btop | restart | `color_theme` is repointed at the generated theme. |
+| rofi, fuzzel | none needed | Read their theme at launch. |
+| btop | `SIGUSR2` | `color_theme` is repointed at the generated theme. |
+| ghostty | `SIGUSR2` | Applies to running windows immediately. |
+| neovim | `SIGUSR1` | Needs the `yaswitch` colorscheme to be active. |
 | gtk-3 / gtk-4 | restart | Best effort — see below. |
 
 **GTK theming does not reach Qt apps.** Dolphin, Kate, Ark and the rest of KDE
