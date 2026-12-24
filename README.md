@@ -1,33 +1,69 @@
 # yaswitch
 
-> **One-liner:** one palette, applied to every app on the desktop, safely and in one keystroke.
+> One palette, applied to every app on the desktop, live, from one shortcut.
 
-A theme switcher for **Sway on CachyOS**. A theme is a palette and a wallpaper;
-yaswitch knows where each app keeps its config and rewrites all of them
-transactionally, with rollback if anything fails.
+A theme switcher for **Sway / swayfx** on Arch-family Linux. Press a shortcut,
+pick a theme, and yaswitch writes its palette into each app's config and
+reloads the apps that can reload. A theme is a palette and a wallpaper.
 
-## Scope
+## Install
 
-Deliberately narrow: **Sway / swayfx**, on Arch-family Linux, for this set of apps.
+On Arch, with the [PKGBUILD](packaging/arch/PKGBUILD):
 
-| App | What gets themed | Reload |
-| --- | --- | --- |
-| kitty | full 16-colour palette, cursor, tabs, borders | `SIGUSR1`, live |
-| waybar | bar background, modules, workspace states, tooltips | `SIGUSR2`, live |
-| rofi | window, input bar, list, selection states | next launch |
-| sway | window borders and the wallpaper | `swaymsg reload`, live |
-| btop | full generated btop theme | `SIGUSR2`, live |
-| gtk-3 | colour definitions and base widget colours | restart, best effort |
-| gtk-4 | same, plus the desktop light/dark preference | preference live, colours on restart |
-| ghostty | full 16-colour palette, cursor, selection | `SIGUSR2`, live |
-| fuzzel | every colour in `[colors]` | next launch |
-| neovim | a generated `yaswitch` colorscheme | `SIGUSR1`, live |
+```bash
+git clone https://github.com/ironlukas1/yaswitch
+cd yaswitch/packaging/arch && makepkg -si
+```
 
-An app counts as installed when its directory under `~/.config` exists; the
-others are safe-skipped, not errors. `--root` runs never touch the light/dark
-preference, because it is desktop-wide.
+Or build it with cargo and put the binary somewhere Sway has on its `PATH`:
 
-## A theme
+```bash
+cargo build --release
+sudo install -m755 target/release/yaswitch /usr/local/bin/
+```
+
+The picker needs one of `quickshell`, `fuzzel` or `rofi`.
+
+## Set up
+
+1. Connect your apps. This adds one marked include line to each app's config:
+
+   ```bash
+   yaswitch bootstrap
+   ```
+
+2. Install the starter themes:
+
+   ```bash
+   yaswitch install-themes
+   ```
+
+3. Generate the shortcut:
+
+   ```bash
+   yaswitch install-shortcut
+   ```
+
+4. Add this line to your Sway config and reload Sway:
+
+   ```conf
+   include ~/.config/yaswitch/shortcuts/sway-cycle.conf
+   ```
+
+5. Press **Alt+Tab** and pick a theme.
+
+If you already use Alt+Tab, skip steps 3 and 4 and
+[bind another key](docs/shortcuts.md).
+
+## Your own themes
+
+Make one from a picture:
+
+```bash
+yaswitch new --wallpaper ~/Pictures/forest.jpg --name forest
+```
+
+Or write `~/.config/yaswitch/themes/<name>/theme.yaml` yourself:
 
 ```yaml
 schema_version: 1
@@ -41,78 +77,59 @@ wallpaper:
   mode: fill
 ```
 
-That is the whole format. A theme never names the apps it applies to — the
-compiled-in registry in [`src/apps/registry.rs`](src/apps/registry.rs) decides
-that, so every theme reaches every app automatically.
+A theme never names the apps it applies to. The registry in
+[`src/apps/registry.rs`](src/apps/registry.rs) does, so every theme reaches
+every app.
 
-## Getting started
+## Supported apps
 
-```bash
-cargo build --release
+| App | What gets themed | Reload |
+| --- | --- | --- |
+| kitty | full 16-colour palette, cursor, tabs, borders | `SIGUSR1`, live |
+| waybar | bar background, modules, workspace states, tooltips | `SIGUSR2`, live |
+| rofi | window, input bar, list, selection states | next launch |
+| sway | window borders and the wallpaper | live over IPC |
+| btop | full generated btop theme | `SIGUSR2`, live |
+| gtk-3 | colour definitions and base widget colours | restart, best effort |
+| gtk-4 | same, plus the desktop light/dark preference | preference live, colours on restart |
+| ghostty | full 16-colour palette, cursor, selection | `SIGUSR2`, live |
+| fuzzel | every colour in `[colors]` | next launch |
+| neovim | a generated `yaswitch` colorscheme | `SIGUSR1`, live |
 
-yaswitch doctor        # what is installed and what is wired up
-yaswitch bootstrap     # one-time: add an include line to each app's config
-yaswitch apply --theme ~/.config/yaswitch/themes/pulp
-```
-
-`bootstrap` is the only command that edits a config you wrote, and it does so
-inside a marker block:
-
-```conf
-# yaswitch:begin
-include yaswitch.conf
-# yaswitch:end
-```
-
-Everything after that only rewrites the `yaswitch.*` files that yaswitch owns.
-
-## Cycling
-
-Drop theme directories in `~/.config/yaswitch/themes/`, then:
-
-```bash
-yaswitch cycle                 # advance to the next theme
-yaswitch install-shortcut      # generate a sway keybinding include
-```
-
-## Try it without touching your configs
-
-```bash
-./scripts/sandbox.sh init      # copy your configs to /tmp/yaswitch-sandbox
-./scripts/sandbox.sh diff      # preview a theme as a unified diff
-./scripts/sandbox.sh sway      # nested Sway session using the copies
-```
-
-See [docs/testing.md](docs/testing.md). Any command also takes `--root <dir>` to
-treat that directory as `$HOME`, and `--dry-run --diff` to show what would change
-without writing.
+An app counts as installed when its directory under `~/.config` exists; the
+others are safe-skipped, not errors. `--root` runs never touch the light/dark
+preference, because it is desktop-wide.
 
 ## Commands
 
-```text
-yaswitch apply --theme <path> [--only <app>] [--dry-run] [--diff] [--no-reload] [--json]
-yaswitch cycle [--dry-run] [--diff] [--no-reload] [--json]
-yaswitch bootstrap [--only <app>] [--dry-run] [--diff]
-yaswitch doctor [--json]
-yaswitch validate-theme <path>
-yaswitch install-shortcut
-yaswitch palette --wallpaper <path> [--json]
-```
+| Command | What it does |
+| --- | --- |
+| `yaswitch pick` | choose a theme visually and apply it |
+| `yaswitch cycle` | apply the next theme |
+| `yaswitch apply --theme <path>` | apply one theme |
+| `yaswitch list` | show installed themes and the active one |
+| `yaswitch doctor` | show what is installed and connected |
 
-All of them accept `--root <dir>`.
+`yaswitch --help` lists the rest. To see changes without writing anything:
+
+```bash
+yaswitch apply --theme <path> --dry-run --diff
+```
 
 ## Safety
 
-- yaswitch owns whole files; your configs are edited once, inside markers.
-- Writes go through a journalled transaction with automatic rollback.
-- Only registry app directories are writable; anything else is
-  `PATH_OUTSIDE_ALLOWED_ROOT`.
-- A concurrent apply is refused with `TRANSACTION_LOCK_BUSY` rather than
-  interleaved.
-- Failed reloads never fail an apply — the files are already correct.
+- Your own configs are edited only by `bootstrap`, inside a marked block (btop:
+  one `color_theme` setting). Everything else goes into files yaswitch owns.
+- All files change together: if one write fails, the rest are rolled back.
+- A failed reload does not undo a theme; restart that app to see it.
 
-## Documentation
+To try it on a copy of your configs first, see [docs/testing.md](docs/testing.md).
 
-- Testing and the sandbox: [docs/testing.md](docs/testing.md)
-- Shortcuts: [docs/shortcuts.md](docs/shortcuts.md)
-- Integration snippets: [docs/integration/shortcuts.md](docs/integration/shortcuts.md)
+## More
+
+- [Shortcuts](docs/shortcuts.md)
+- [Shortcut integration details](docs/integration/shortcuts.md)
+- [Testing](docs/testing.md)
+- [Release checklist](docs/release-readiness.md)
+
+[MIT licence](LICENSE)

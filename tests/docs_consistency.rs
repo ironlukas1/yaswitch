@@ -1,6 +1,7 @@
 //! Docs drift is easy to miss, so the claims that matter are asserted here.
 
 use std::fs;
+use std::process::Command;
 
 use yaswitch::apps::registry;
 
@@ -82,4 +83,42 @@ fn the_sandbox_script_is_executable_and_documented() {
             "docs/testing.md does not show 'sandbox.sh {referenced}'"
         );
     }
+}
+
+#[test]
+fn shortcut_docs_show_the_generated_binding() {
+    let dir = std::env::temp_dir().join(format!("yaswitch-docs-shortcut-{}", std::process::id()));
+    let file = yaswitch::core::cycle::install_cycle_shortcut(&dir).expect("expected a shortcut");
+    let generated = fs::read_to_string(&file).expect("expected the shortcut file");
+    fs::remove_dir_all(&dir).expect("expected cleanup to work");
+
+    let binding = generated
+        .lines()
+        .find(|line| line.starts_with("bindsym "))
+        .expect("expected a binding");
+    for path in ["docs/shortcuts.md", "docs/integration/shortcuts.md"] {
+        let content = fs::read_to_string(path).expect("expected the shortcut docs");
+        assert!(
+            content.contains(binding),
+            "{path} does not show '{binding}'"
+        );
+    }
+}
+
+#[test]
+fn the_sandbox_script_refuses_to_delete_a_directory_it_did_not_create() {
+    let dir = std::env::temp_dir().join(format!("yaswitch-not-a-sandbox-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("expected a temp directory");
+    fs::write(dir.join("precious"), "keep").expect("expected a file");
+
+    let status = Command::new("scripts/sandbox.sh")
+        .arg("reset")
+        .env("YASWITCH_SANDBOX", &dir)
+        .status()
+        .expect("expected sandbox.sh to run");
+    let survived = dir.join("precious").exists();
+    fs::remove_dir_all(&dir).expect("expected cleanup to work");
+
+    assert!(!status.success());
+    assert!(survived);
 }

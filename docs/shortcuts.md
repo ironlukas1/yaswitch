@@ -1,35 +1,31 @@
-# Shortcut Quick Reference
+# Shortcuts
 
-See full integration snippets in `docs/integration/shortcuts.md`.
-
-Canonical apply command:
-
-```bash
-yaswitch apply --theme ~/.config/yaswitch/themes/minimal --json
-```
-
-Cycling command:
-
-```bash
-yaswitch cycle --json
-```
-
-Visual picker (what the generated shortcut opens):
-
-```bash
-yaswitch pick
-```
-
-Install generated shortcut include file:
+Generate the picker shortcut:
 
 ```bash
 yaswitch install-shortcut
 ```
 
-Preview before binding anything to a key:
+Add this line to your Sway config and reload Sway:
 
-```bash
-yaswitch apply --theme ~/.config/yaswitch/themes/minimal --dry-run --diff
+```conf
+include ~/.config/yaswitch/shortcuts/sway-cycle.conf
 ```
 
-This workflow is CLI-only (no visible GUI window).
+The generated file binds Alt+Tab to the picker:
+
+```conf
+bindsym Mod1+Tab exec yaswitch pick
+```
+
+## Using another key
+
+Alt+Tab is often already taken by window switching. In that case leave out the
+include line and put your own binding in your Sway config:
+
+```conf
+bindsym $mod+Shift+t exec yaswitch pick
+```
+
+Other commands you can bind, and what happens if the picker does not open:
+[integration details](integration/shortcuts.md).

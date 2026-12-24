@@ -191,6 +191,8 @@ fn cmd_apply(args: &[String]) -> Result<(), YaswitchError> {
             format!("failed to resolve --theme {theme_dir}: {error}"),
         )
     })?;
+    // Saved state is compared as text, so drop any trailing slash.
+    let theme_dir: PathBuf = theme_dir.components().collect();
 
     let paths = runtime_paths_for(&flags)?;
     let options = planner_options(&flags, &paths, theme_dir.to_string_lossy().to_string());

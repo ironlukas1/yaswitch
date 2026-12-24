@@ -7,6 +7,9 @@ on:
       - master
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   fmt:
     runs-on: ubuntu-latest
@@ -51,20 +54,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run tests
-        run: cargo test --workspace --all-features
+        shell: bash # turns on pipefail, so tee does not hide a failure
+        run: cargo test --locked --workspace --all-features 2>&1 | tee ci-test.log
 
-      - name: Collect test output on failure
-        if: failure()
-        run: |
-          mkdir -p .sisyphus/evidence
-          cargo test --workspace --all-features -- --nocapture > .sisyphus/evidence/ci-test-failure.log 2>&1 || true
-
-      - name: Upload failure artifacts
+      - name: Upload the test log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ci-failure-artifacts
-          path: |
-            .sisyphus/evidence/ci-test-failure.log
-            target/debug/deps/
+          name: ci-test-log
+          path: ci-test.log
           if-no-files-found: ignore

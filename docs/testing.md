@@ -26,6 +26,9 @@ this by snapshotting the real config directory around a sandboxed run.
 ./scripts/sandbox.sh diff            # unified diff of every file a theme would change
 ```
 
+`init` and `reset` only delete a directory that `init` created, which they
+recognise by its `.yaswitch-sandbox` marker file.
+
 `init` copies with `cp -rL`, so dotfile-manager symlinks become plain files and
 nothing in the sandbox can write back through them.
 
@@ -107,6 +110,19 @@ cannot reach your real session.
 `./scripts/sandbox.sh headless` runs the same session with no window, for
 scripted checks.
 
+## Automated desktop check
+
+```bash
+./scripts/desktop-test.sh                 # about ten seconds
+./scripts/desktop-test.sh /tmp/shots      # also keep the screenshots
+```
+
+This starts its own headless Sway with synthetic configs, runs waybar and kitty
+in it, applies two themes and cycles between them, and reads the wallpaper, bar,
+terminal and window border colours back from the screen. It also checks that
+neither app was restarted and that the generated shortcut parses. It does not
+read your configs or touch your session.
+
 ### Why sway is not reloaded
 
 Applying sends `client.*` and `output * bg` directly over `$SWAYSOCK` instead of
@@ -132,7 +148,7 @@ name **and** `$HOME`, and signals only processes belonging to the run's home. A
 sandboxed cycle reloads the nested waybar and leaves your real one alone;
 `tests/reload_isolation.rs` asserts exactly that.
 
-`swaymsg reload` needs no filter — it goes through `$SWAYSOCK`, which the nested
+Sway needs no filter: its commands go through `$SWAYSOCK`, which the nested
 session owns.
 
 ## Going live
