@@ -246,7 +246,7 @@ press() { in_session wtype "$@"; }
 overlay_is_open() { [[ "$(pixel "$WALL_AT")" != "$1" ]]; }
 
 if command -v quickshell >/dev/null && command -v wtype >/dev/null; then
-    log "Alt+Tab, Right, Enter: a -> b"
+    log "Super+Shift+T, Right, Enter: a -> b"
     check "install-themes succeeds" in_session "$BIN" install-themes
     check "sway loads the shortcut" in_session swaymsg reload
     # Headless sway has no keyboard, and clients miss keys sent as one appears.
@@ -254,7 +254,7 @@ if command -v quickshell >/dev/null && command -v wtype >/dev/null; then
     apply_theme a
     expect_theme a 6-before-picker
 
-    press -M alt -k Tab -m alt
+    press -M logo -M shift -k t -m shift -m logo
     wait_for "the picker" 30 overlay_is_open 204060
     sleep 0.5
     [[ -z "$SHOTS" ]] || in_session grim "$SHOTS/7-picker.png"
@@ -264,8 +264,8 @@ if command -v quickshell >/dev/null && command -v wtype >/dev/null; then
     expect_active b
 
     # From the first theme instead of the active one, Left would wrap to the last.
-    log "it opens on the active theme: Alt+Tab, Left, Enter: b -> a"
-    press -M alt -k Tab -m alt
+    log "it opens on the active theme: Super+Shift+T, Left, Enter: b -> a"
+    press -M logo -M shift -k t -m shift -m logo
     wait_for "the picker" 30 overlay_is_open a06020
     press -k Left
     press -k Return

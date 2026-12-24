@@ -282,7 +282,7 @@ fn install_shortcut_generates_a_sway_include() {
 
     let content = home.read("yaswitch/shortcuts/sway-cycle.conf");
     // Without --no-repeat, holding the keys opens and closes the picker in a loop.
-    assert!(content.contains("bindsym --no-repeat Mod1+Tab"));
+    assert!(content.contains("bindsym --no-repeat Mod4+Shift+t"));
     assert!(content.contains("yaswitch pick"));
 }
 

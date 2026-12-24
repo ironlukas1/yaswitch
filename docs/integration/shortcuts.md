@@ -4,7 +4,7 @@
 `~/.config/yaswitch/shortcuts/sway-cycle.conf`, which contains:
 
 ```conf
-bindsym --no-repeat Mod1+Tab exec yaswitch pick
+bindsym --no-repeat Mod4+Shift+t exec yaswitch pick
 ```
 
 It does not edit your Sway config; you add the include line yourself

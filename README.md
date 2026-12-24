@@ -54,9 +54,9 @@ The picker needs one of `quickshell`, `fuzzel` or `rofi`.
    `exec swaybg -i ...`, remove that line. Otherwise your old wallpaper usually
    covers the theme's at the next login.
 
-6. Press **Alt+Tab** and pick a theme.
+6. Press **Super+Shift+T** and pick a theme.
 
-If you already use Alt+Tab, skip steps 3 and 4 and
+If you already use Super+Shift+T, skip steps 3 and 4 and
 [bind another key](docs/shortcuts.md).
 
 ## Your own themes
