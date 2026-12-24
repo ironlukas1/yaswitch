@@ -281,7 +281,8 @@ fn install_shortcut_generates_a_sway_include() {
     expect_success(&yaswitch(&home, &["install-shortcut"]), "install-shortcut");
 
     let content = home.read("yaswitch/shortcuts/sway-cycle.conf");
-    assert!(content.contains("Mod1+Tab"));
+    // Without --no-repeat, holding the keys opens and closes the picker in a loop.
+    assert!(content.contains("bindsym --no-repeat Mod1+Tab"));
     assert!(content.contains("yaswitch pick"));
 }
 

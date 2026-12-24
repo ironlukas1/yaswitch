@@ -91,7 +91,7 @@ pub fn install_cycle_shortcut(config_dir: &Path) -> Result<PathBuf, YaswitchErro
     let file = shortcut_dir.join("sway-cycle.conf");
     let content = r#"# yaswitch generated shortcut
 # Include this from your sway config: include ~/.config/yaswitch/shortcuts/sway-cycle.conf
-bindsym Mod1+Tab exec yaswitch pick
+bindsym --no-repeat Mod1+Tab exec yaswitch pick
 "#;
 
     std::fs::write(&file, content).map_err(|error| {

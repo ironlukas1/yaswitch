@@ -15,7 +15,7 @@ include ~/.config/yaswitch/shortcuts/sway-cycle.conf
 The generated file binds Alt+Tab to the picker:
 
 ```conf
-bindsym Mod1+Tab exec yaswitch pick
+bindsym --no-repeat Mod1+Tab exec yaswitch pick
 ```
 
 ## Using another key
@@ -24,7 +24,7 @@ Alt+Tab is often already taken by window switching. In that case leave out the
 include line and put your own binding in your Sway config:
 
 ```conf
-bindsym $mod+Shift+t exec yaswitch pick
+bindsym --no-repeat $mod+Shift+t exec yaswitch pick
 ```
 
 Other commands you can bind, and what happens if the picker does not open:

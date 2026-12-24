@@ -1,12 +1,17 @@
 use std::fs::{self, File, TryLockError};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 use crate::core::result::{ReasonCode, YaswitchError};
 use crate::core::themes::ThemeSummary;
 
 const PICKER_QML: &str = include_str!("picker.qml");
+
+/// A second press this soon is impatience, not a wish to close the overlay.
+const OPENING: Duration = Duration::from_secs(1);
 
 /// Launchers in order of preference.
 const LAUNCHERS: [&str; 3] = ["quickshell", "fuzzel", "rofi"];
@@ -35,10 +40,9 @@ pub fn pick_theme<'a>(
 }
 
 /// Best effort: a picker started from a keybinding has no visible stderr.
-pub fn notify_failure(error: &YaswitchError) {
+pub fn notify(summary: &str, body: &str) {
     let _ = Command::new("notify-send")
-        .args(["--app-name=yaswitch", "--", "Theme switch failed"])
-        .arg(error.to_string())
+        .args(["--app-name=yaswitch", "--", summary, body])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -84,14 +88,19 @@ fn pick_with_quickshell(
     };
     let qml = dir.join("picker.qml");
     let result = dir.join("result");
+    let themes_file = dir.join("themes.json");
 
     fs::create_dir_all(dir).map_err(io_failure)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(io_failure)?;
     let lock = File::create(dir.join("lock")).map_err(io_failure)?;
     match lock.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
-            // Already open, so the shortcut closes it. This fails harmlessly
-            // while the first overlay is still starting.
+            let opened = fs::metadata(&themes_file).and_then(|file| file.modified());
+            if opened.is_ok_and(|time| time.elapsed().is_ok_and(|age| age < OPENING)) {
+                return Ok(None);
+            }
+            // Already open, so the shortcut closes it.
             let _ = Command::new("quickshell")
                 .args(["ipc", "--path"])
                 .arg(&qml)
@@ -104,10 +113,21 @@ fn pick_with_quickshell(
         Err(TryLockError::Error(error)) => return Err(io_failure(error)),
     }
 
-    let json = serde_json::to_string(themes)
-        .map_err(|error| failure(format!("failed to encode themes: {error}")))?;
+    let entries: Vec<_> = themes
+        .iter()
+        .map(|theme| {
+            serde_json::json!({
+                "name": theme.name,
+                "active": theme.active,
+                "wallpaper": theme.wallpaper.to_string_lossy(),
+                // Unlike the spec's own values, these always start with `#`.
+                "palette": theme.palette.context(),
+            })
+        })
+        .collect();
+    let json = serde_json::Value::from(entries).to_string();
     fs::write(&qml, PICKER_QML).map_err(io_failure)?;
-    fs::write(dir.join("themes.json"), json).map_err(io_failure)?;
+    fs::write(&themes_file, json).map_err(io_failure)?;
     // Emptied first so an old choice cannot be mistaken for this one.
     fs::write(&result, "").map_err(io_failure)?;
 
@@ -115,6 +135,7 @@ fn pick_with_quickshell(
         .args(["--no-color", "--path"])
         .arg(&qml)
         .env("YASWITCH_PICKER_DIR", dir)
+        .env("YASWITCH_PICKER_PID", std::process::id().to_string())
         // A default config chosen for the user's own shell conflicts with --path.
         .env_remove("QS_CONFIG_NAME")
         .env_remove("QS_MANIFEST")
@@ -200,7 +221,11 @@ fn crashed(launcher: &str, output: &Output) -> YaswitchError {
     // Quickshell logs its errors to stdout, the others to stderr.
     let log = [output.stdout.as_slice(), output.stderr.as_slice()].concat();
     let log = String::from_utf8_lossy(&log);
-    let lines: Vec<&str> = log.lines().filter(|line| !line.trim().is_empty()).collect();
+    // Quickshell always reports what it launched, which would bury the error.
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with("INFO"))
+        .collect();
     let tail = lines[lines.len().saturating_sub(5)..].join("\n");
     failure(format!(
         "{launcher} closed without a choice ({}): {tail}",

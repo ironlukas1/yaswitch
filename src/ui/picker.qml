@@ -128,6 +128,21 @@ ShellRoot {
         }
     }
 
+    // If yaswitch is killed, nothing would apply the choice, so do not stay behind.
+    FileView {
+        id: parentProcess
+        path: "/proc/" + Quickshell.env("YASWITCH_PICKER_PID") + "/comm"
+        printErrors: false
+        onLoadFailed: Qt.quit()
+    }
+
+    Timer {
+        interval: 500
+        running: true
+        repeat: true
+        onTriggered: parentProcess.reload()
+    }
+
     Timer {
         id: quitTimer
         interval: 120
@@ -143,6 +158,8 @@ ShellRoot {
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
         WlrLayershell.namespace: "yaswitch-picker"
+        // The output was unplugged. Staying alive unseen would swallow the next press.
+        onBackingWindowVisibleChanged: if (!backingWindowVisible) root.finish("cancel")
 
         Item {
             id: content
@@ -170,14 +187,27 @@ ShellRoot {
 
             Rectangle {
                 anchors.fill: parent
-                color: root.palette.base00
-                opacity: 0.88
-                Behavior on color { ColorAnimation { duration: 160 } }
+                color: "black"
+                opacity: 0.35
             }
 
             MouseArea {
                 anchors.fill: parent
                 onClicked: root.finish("cancel")
+            }
+
+            Rectangle {
+                anchors {
+                    left: gridArea.left; right: gridArea.right; top: search.top; bottom: hint.bottom
+                    leftMargin: -16; rightMargin: -16; topMargin: -28; bottomMargin: -22
+                }
+                radius: 24
+                color: root.palette.base00
+                border.width: 1
+                border.color: root.palette.base02
+                Behavior on color { ColorAnimation { duration: 160 } }
+                // A click between two cards is a miss, not a wish to cancel.
+                MouseArea { anchors.fill: parent }
             }
 
             Rectangle {
@@ -199,7 +229,7 @@ ShellRoot {
                     elide: Text.ElideLeft
                     font.pixelSize: 16
                     color: root.palette.base05
-                    opacity: root.filtering ? 1 : 0.65
+                    opacity: root.filtering ? 1 : 0.8
                 }
 
                 Text {
@@ -208,7 +238,7 @@ ShellRoot {
                     text: (root.matches.length ? root.selected + 1 : 0) + " / " + root.matches.length
                     font.pixelSize: 14
                     color: root.palette.base05
-                    opacity: 0.65
+                    opacity: 0.8
                 }
             }
 
@@ -224,7 +254,7 @@ ShellRoot {
                 readonly property int rows: Math.min(Math.ceil(total / columns), Math.max(1, Math.floor((win.height - 200) / cellHeight)))
 
                 anchors.centerIn: parent
-                anchors.verticalCenterOffset: 10
+                anchors.verticalCenterOffset: 18
                 width: columns * cellWidth
                 height: rows * cellHeight
 
@@ -298,11 +328,12 @@ ShellRoot {
             }
 
             Text {
+                id: hint
                 anchors { top: gridArea.bottom; topMargin: 16; horizontalCenter: parent.horizontalCenter }
                 text: "←↓↑→ or hjkl move     Enter apply     / filter     Esc cancel"
-                font.pixelSize: 13
+                font.pixelSize: 14
                 color: root.palette.base05
-                opacity: 0.65
+                opacity: 0.8
             }
         }
     }
