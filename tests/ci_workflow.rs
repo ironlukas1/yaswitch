@@ -11,5 +11,7 @@ fn ci_workflow_contains_required_jobs() {
     assert!(workflow.contains("fmt:"));
     assert!(workflow.contains("clippy:"));
     assert!(workflow.contains("test:"));
-    assert!(workflow.contains("actions/upload-artifact@v4"));
+    assert!(workflow.contains("actions/upload-artifact@"));
+    assert!(workflow.contains("tee ci-test.log"));
+    assert!(workflow.contains("path: ci-test.log"));
 }

@@ -20,7 +20,7 @@ This checklist is required before tagging a release.
 
 - [ ] `cargo test --test compositor_compat_matrix -- --nocapture`
 - [ ] `cargo test --test compositor_tier2_safe_skip -- --nocapture`
-- [ ] `cargo run -- apply --theme tests/fixtures/themes/valid-minimal --compositor dwl --json`
+- [ ] `cargo run -- apply --theme tests/fixtures/themes/valid-minimal --compositor dwl --dry-run --json`
 
 ## Structured reporting verification
 
@@ -35,5 +35,5 @@ This checklist is required before tagging a release.
 ## Scope lock for this phase
 
 - [ ] Wayland-only support remains explicit.
-- [ ] Tier-1 full support and Tier-2 safe-skip behavior are accurately documented.
+- [ ] Docs distinguish Tier-1 reload plans from Tier-2 skips and explain that the CLI sends no live reloads.
 - [ ] No GUI-only code path is required for successful release checks.

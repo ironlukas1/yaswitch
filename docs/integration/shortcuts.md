@@ -1,9 +1,13 @@
 # Keyboard Shortcut Integration
 
-All shortcuts must invoke the same CLI/core apply path:
+These bindings render theme files. Load the output from your app and reload
+it yourself as needed. Ensure `yaswitch` is on the compositor's `PATH` and
+install the theme at the absolute path used by the binding.
+
+To test a theme from a shell before binding it, run
 
 ```bash
-yaswitch apply --theme ~/.config/yaswitch/themes/<theme> --compositor <compositor> --json
+yaswitch apply --theme "$HOME/.config/yaswitch/themes/minimal" --compositor sway --json
 ```
 
 ## Sway
@@ -20,7 +24,7 @@ Then include generated file in your sway config:
 include ~/.config/yaswitch/shortcuts/sway-cycle.conf
 ```
 
-Generated cycle binding (Right Alt + Tab):
+Generated cycle binding (Mod1 + Tab):
 
 ```ini
 bindsym Mod1+Tab exec yaswitch cycle --compositor sway --json
@@ -33,19 +37,21 @@ bindsym $mod+Shift+t exec yaswitch apply --theme ~/.config/yaswitch/themes/minim
 ## Hyprland
 
 ```ini
-bind = SUPER_SHIFT, T, exec, yaswitch apply --theme ~/.config/yaswitch/themes/minimal --compositor hyprland --json
+bind = SUPER SHIFT, T, exec, yaswitch apply --theme ~/.config/yaswitch/themes/minimal --compositor hyprland --json
 ```
 
 ## Niri
 
+Replace `/home/you` with your home directory. `spawn` passes arguments directly.
+
 ```kdl
 binds {
-  Mod+Shift+T { spawn "yaswitch" "apply" "--theme" "~/.config/yaswitch/themes/minimal" "--compositor" "niri" "--json" }
+  Mod+Shift+T { spawn "yaswitch" "apply" "--theme" "/home/you/.config/yaswitch/themes/minimal" "--compositor" "niri" "--json" }
 }
 ```
 
 ## DWL / MangoWM
 
-Shortcuts are supported, but reload is safe-skipped in v1:
-- reason code: `SKIP_RELOAD_UNSUPPORTED`
-- apply remains non-fatal and returns structured status.
+Bind `yaswitch cycle --compositor dwl --json` or
+`yaswitch cycle --compositor mangowm --json` manually. The report includes
+`SKIP_RELOAD_UNSUPPORTED` and the target files can still be written.

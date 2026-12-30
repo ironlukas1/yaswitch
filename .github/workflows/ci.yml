@@ -12,13 +12,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        with:
+          components: rustfmt
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -27,22 +26,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
       - name: Run clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
   test:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -51,20 +52,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run tests
-        run: cargo test --workspace --all-features
+        id: tests
+        shell: bash
+        run: cargo test --locked --workspace --all-features 2>&1 | tee ci-test.log
 
-      - name: Collect test output on failure
-        if: failure()
-        run: |
-          mkdir -p .sisyphus/evidence
-          cargo test --workspace --all-features -- --nocapture > .sisyphus/evidence/ci-test-failure.log 2>&1 || true
-
-      - name: Upload failure artifacts
-        if: failure()
-        uses: actions/upload-artifact@v4
+      - name: Upload failure log
+        if: failure() && steps.tests.outcome == 'failure'
+        uses: actions/upload-artifact@v7
         with:
-          name: ci-failure-artifacts
-          path: |
-            .sisyphus/evidence/ci-test-failure.log
-            target/debug/deps/
-          if-no-files-found: ignore
+          name: ci-test-failure
+          path: ci-test.log
